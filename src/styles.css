@@ -1,0 +1,398 @@
+/* ==========================================================================
+   Steam Badge Tools — Minimalist Styles
+   Compact panel integrated with Steam's design. sbt- prefix throughout.
+   ========================================================================== */
+
+:root {
+  --sbt-bg: #2a475e;
+  --sbt-bg-dark: #1b2838;
+  --sbt-bg-input: #1a2e3f;
+  --sbt-accent: #66c0f4;
+  --sbt-accent-hover: #8ad3f7;
+  --sbt-accent-dim: #3a7ca5;
+  --sbt-text: #c7d5e0;
+  --sbt-text-bright: #ffffff;
+  --sbt-text-muted: #8f98a0;
+  --sbt-green: #5ba32b;
+  --sbt-green-hover: #6cc037;
+  --sbt-red: #c43b31;
+  --sbt-border: #3d5c6e;
+  --sbt-radius: 3px;
+  --sbt-font: "Motiva Sans", Arial, Helvetica, sans-serif;
+}
+
+/* ── Panel ── */
+.sbt-panel {
+  font-family: var(--sbt-font);
+  background: var(--sbt-bg);
+  border: 1px solid var(--sbt-border);
+  border-radius: var(--sbt-radius);
+  margin: 0 0 12px 0;
+  box-shadow: 0 2px 8px rgba(0,0,0,0.3);
+  color: var(--sbt-text);
+  overflow: hidden;
+}
+
+/* ── Header ── */
+.sbt-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px;
+  background: rgba(0,0,0,0.2);
+  cursor: pointer;
+  user-select: none;
+}
+
+.sbt-header:hover { background: rgba(0,0,0,0.28); }
+
+.sbt-header-left { display: flex; align-items: center; gap: 8px; }
+
+.sbt-header-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--sbt-text-bright);
+}
+
+.sbt-header-badge {
+  font-size: 10px;
+  font-weight: 700;
+  background: var(--sbt-accent);
+  color: var(--sbt-bg-dark);
+  padding: 1px 7px;
+  border-radius: 8px;
+}
+
+.sbt-collapse-icon {
+  font-size: 11px;
+  color: var(--sbt-text-muted);
+  transition: transform 0.2s ease;
+}
+
+.sbt-panel.sbt-collapsed .sbt-collapse-icon { transform: rotate(-90deg); }
+.sbt-panel.sbt-collapsed .sbt-body {
+  max-height: 0;
+  padding: 0 12px;
+  opacity: 0;
+  overflow: hidden;
+}
+
+/* ── Body ── */
+.sbt-body {
+  padding: 10px 12px;
+  max-height: 800px;
+  opacity: 1;
+  transition: max-height 0.3s ease, padding 0.2s ease, opacity 0.2s ease;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* ── Stats Row ── */
+.sbt-stats-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 13px;
+  line-height: 1.4;
+  position: relative;
+}
+
+.sbt-stat {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  position: relative;
+}
+
+.sbt-stat-key { color: var(--sbt-text-muted); }
+.sbt-stat-val { color: var(--sbt-accent); font-weight: 700; }
+.sbt-stat-arrow { color: var(--sbt-text); font-weight: 600; }
+.sbt-stat-gain { color: var(--sbt-green); font-weight: 600; font-size: 12px; }
+.sbt-dot { color: var(--sbt-text-muted); margin: 0 2px; font-weight: 700; }
+
+.sbt-stat-tag {
+  font-size: 10px;
+  background: rgba(102,192,244,0.12);
+  color: var(--sbt-accent);
+  padding: 1px 6px;
+  border-radius: 3px;
+  margin-left: 4px;
+}
+
+/* ── Inline Toggle (▾/▴) for expandable lists ── */
+.sbt-inline-toggle {
+  background: none;
+  border: none;
+  color: var(--sbt-accent);
+  font-size: 12px;
+  cursor: pointer;
+  padding: 0 3px;
+  font-family: var(--sbt-font);
+  line-height: 1;
+}
+
+.sbt-inline-toggle:hover { color: var(--sbt-accent-hover); }
+
+/* ── Dropdown List ── */
+.sbt-dropdown {
+  display: none;
+  position: absolute;
+  top: 100%;
+  left: 0;
+  z-index: 100;
+  background: var(--sbt-bg-dark);
+  border: 1px solid var(--sbt-border);
+  border-radius: var(--sbt-radius);
+  box-shadow: 0 4px 16px rgba(0,0,0,0.5);
+  max-height: 280px;
+  overflow-y: auto;
+  min-width: 220px;
+  max-width: 360px;
+  margin-top: 4px;
+}
+
+.sbt-dropdown.sbt-open { display: block; }
+
+.sbt-dropdown-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.sbt-dropdown-list li {
+  font-size: 12px;
+  padding: 4px 10px;
+  color: var(--sbt-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sbt-dropdown-list li:nth-child(odd) { background: rgba(255,255,255,0.03); }
+.sbt-dropdown-list li:hover { background: rgba(102,192,244,0.1); }
+
+/* ── XP Mini Bar ── */
+.sbt-xp-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  margin-top: 4px;
+  flex-basis: 100%;
+}
+
+.sbt-xp-mini {
+  flex: 0 0 120px;
+  height: 4px;
+  background: rgba(0,0,0,0.3);
+  border-radius: 2px;
+  overflow: hidden;
+}
+
+.sbt-xp-mini-fill {
+  height: 100%;
+  background: linear-gradient(90deg, var(--sbt-accent-dim), var(--sbt-accent));
+  border-radius: 2px;
+  transition: width 0.4s ease;
+}
+
+.sbt-xp-mini-label {
+  font-size: 11px;
+  color: var(--sbt-text-muted);
+}
+
+/* ── Level Calculator Row ── */
+.sbt-calc-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  flex-wrap: wrap;
+}
+
+.sbt-calc-label { color: var(--sbt-text-muted); white-space: nowrap; }
+
+.sbt-calc-input {
+  width: 64px;
+  padding: 3px 8px;
+  background: var(--sbt-bg-input);
+  border: 1px solid var(--sbt-border);
+  border-radius: var(--sbt-radius);
+  color: var(--sbt-text-bright);
+  font-size: 13px;
+  font-family: var(--sbt-font);
+  outline: none;
+  transition: border-color 0.2s;
+}
+
+.sbt-calc-input:focus { border-color: var(--sbt-accent); }
+
+.sbt-calc-result {
+  font-size: 12px;
+  color: var(--sbt-accent);
+  font-weight: 600;
+}
+
+/* ── Craft Row ── */
+.sbt-craft-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* ── Buttons ── */
+.sbt-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 14px;
+  border: none;
+  border-radius: var(--sbt-radius);
+  font-size: 12px;
+  font-weight: 600;
+  font-family: var(--sbt-font);
+  cursor: pointer;
+  transition: background 0.2s, transform 0.1s;
+  line-height: 1.2;
+}
+
+.sbt-btn:active { transform: scale(0.97); }
+.sbt-btn:disabled { opacity: 0.45; cursor: not-allowed; transform: none; }
+
+.sbt-btn-craft {
+  background: linear-gradient(135deg, var(--sbt-green), #4a8c22);
+  color: var(--sbt-text-bright);
+}
+.sbt-btn-craft:hover:not(:disabled) {
+  background: linear-gradient(135deg, var(--sbt-green-hover), var(--sbt-green));
+}
+
+.sbt-btn-cancel {
+  background: rgba(255,255,255,0.08);
+  color: var(--sbt-text);
+}
+.sbt-btn-cancel:hover { background: rgba(255,255,255,0.14); }
+
+.sbt-btn-stop {
+  background: var(--sbt-red);
+  color: var(--sbt-text-bright);
+  padding: 3px 8px;
+  font-size: 11px;
+}
+.sbt-btn-stop:hover { background: #d94f46; }
+
+/* ── Craft Inline Progress ── */
+.sbt-craft-inline-progress {
+  display: none;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+}
+
+.sbt-craft-inline-progress.sbt-active { display: flex; }
+
+.sbt-craft-bar {
+  flex: 1;
+  height: 6px;
+  background: rgba(0,0,0,0.3);
+  border-radius: 3px;
+  overflow: hidden;
+  min-width: 80px;
+}
+
+.sbt-craft-bar-fill {
+  height: 100%;
+  background: linear-gradient(90deg, var(--sbt-green), var(--sbt-green-hover));
+  border-radius: 3px;
+  transition: width 0.3s ease;
+  width: 0%;
+}
+
+.sbt-craft-status {
+  font-size: 11px;
+  color: var(--sbt-text-muted);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+/* ── Craft Log ── */
+.sbt-craft-log {
+  display: none;
+  max-height: 100px;
+  overflow-y: auto;
+  font-size: 11px;
+  width: 100%;
+}
+
+.sbt-craft-log.sbt-active { display: block; }
+
+.sbt-log-ok { color: var(--sbt-green); padding: 1px 0; }
+.sbt-log-fail { color: var(--sbt-red); padding: 1px 0; }
+
+/* ── Modal ── */
+.sbt-modal-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0,0,0,0.65);
+  z-index: 10000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.15s, visibility 0.15s;
+}
+
+.sbt-modal-overlay.sbt-visible { opacity: 1; visibility: visible; }
+
+.sbt-modal {
+  background: var(--sbt-bg);
+  border: 1px solid var(--sbt-border);
+  border-radius: 4px;
+  padding: 18px;
+  max-width: 360px;
+  width: 90%;
+  box-shadow: 0 6px 24px rgba(0,0,0,0.5);
+  transform: scale(0.96);
+  transition: transform 0.15s;
+}
+
+.sbt-modal-overlay.sbt-visible .sbt-modal { transform: scale(1); }
+
+.sbt-modal-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--sbt-text-bright);
+  margin-bottom: 8px;
+}
+
+.sbt-modal-text {
+  font-size: 12px;
+  color: var(--sbt-text);
+  margin-bottom: 14px;
+  line-height: 1.5;
+}
+
+.sbt-modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+/* ── Scrollbar ── */
+.sbt-panel ::-webkit-scrollbar { width: 5px; }
+.sbt-panel ::-webkit-scrollbar-track { background: transparent; }
+.sbt-panel ::-webkit-scrollbar-thumb { background: var(--sbt-border); border-radius: 3px; }
+.sbt-panel ::-webkit-scrollbar-thumb:hover { background: var(--sbt-accent-dim); }
+
+/* ── Responsive ── */
+@media (max-width: 600px) {
+  .sbt-stats-row { flex-direction: column; align-items: flex-start; }
+  .sbt-dot { display: none; }
+  .sbt-calc-row { flex-direction: column; align-items: flex-start; }
+}

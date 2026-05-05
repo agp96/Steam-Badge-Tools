@@ -1,0 +1,43 @@
+{
+  "manifest_version": 3,
+  "name": "Steam Badge Tools",
+  "version": "1.0.0",
+  "description": "Advanced badge statistics, mass crafting, and booster pack intelligence for Steam.",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "steam-badge-tools@extensions",
+      "strict_min_version": "109.0"
+    }
+  },
+  "permissions": [
+    "storage"
+  ],
+  "host_permissions": [
+    "*://steamcommunity.com/*"
+  ],
+  "content_scripts": [
+    {
+      "matches": [
+        "*://steamcommunity.com/id/*/badges*",
+        "*://steamcommunity.com/profiles/*/badges*"
+      ],
+      "js": [
+        "src/calculator.js",
+        "src/parser.js",
+        "src/booster.js",
+        "src/crafter.js",
+        "src/ui.js",
+        "src/content.js"
+      ],
+      "css": [
+        "src/styles.css"
+      ],
+      "run_at": "document_idle"
+    }
+  ],
+  "icons": {
+    "48": "icons/icon-48.png",
+    "96": "icons/icon-96.png",
+    "128": "icons/icon-128.png"
+  }
+}
