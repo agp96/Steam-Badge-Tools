@@ -1,11 +1,13 @@
 /**
  * Steam Badge Tools — Level & XP Calculator
  * 
- * Implements Steam's progressive XP system:
- *   - Levels 1–10:  100 XP per level
- *   - Levels 11–20: 200 XP per level
- *   - Levels 21–30: 300 XP per level
- *   - General: each 10-level bracket costs (bracket + 1) * 100 XP per level
+ * Steam's XP system works in 10-level brackets:
+ *   Levels 1-10:   100 XP each
+ *   Levels 11-20:  200 XP each
+ *   Levels 21-30:  300 XP each
+ *   Levels 91-100: 1000 XP each
+ *   Levels 101-110: 1100 XP each
+ *   ...and so on (+100 XP per 10-level bracket)
  * 
  * Each crafted badge awards 100 XP.
  */
@@ -16,92 +18,75 @@ const SBT_Calculator = (() => {
   const XP_PER_BADGE = 100;
 
   /**
-   * Returns the XP cost of a single level-up FROM the given level.
-   * E.g. levelUpCost(1) = 100, levelUpCost(10) = 100, levelUpCost(11) = 200
-   * @param {number} level - The level you are currently at (1-indexed)
-   * @returns {number} XP required to go from `level` to `level + 1`
+   * Returns the XP cost to level up FROM a given level (i.e., cost of level → level+1).
+   * Level 1 costs 100 XP, level 10 costs 100 XP, level 11 costs 200 XP, etc.
+   * @param {number} level - Current level (0-indexed: level 0 → 1 costs 100)
+   * @returns {number}
    */
-  function levelUpCost(level) {
-    if (level < 1) return 100;
-    const bracket = Math.floor(level / 10);
-    return (bracket + 1) * 100;
+  function getXPForLevel(level) {
+    if (level <= 0) return 100;
+    return Math.floor((level - 1) / 10 + 1) * 100;
   }
 
   /**
    * Returns total cumulative XP required to reach a given level from level 0.
-   * @param {number} targetLevel - The target level
-   * @returns {number} Total XP from level 0 to targetLevel
+   * totalXPForLevel(1) = 100, totalXPForLevel(10) = 1000, totalXPForLevel(100) = 55000
+   * @param {number} targetLevel
+   * @returns {number}
    */
   function totalXPForLevel(targetLevel) {
     if (targetLevel <= 0) return 0;
-
-    let totalXP = 0;
-    for (let lvl = 0; lvl < targetLevel; lvl++) {
-      totalXP += levelUpCost(lvl);
+    let total = 0;
+    for (let lvl = 1; lvl <= targetLevel; lvl++) {
+      total += getXPForLevel(lvl);
     }
-    return totalXP;
-  }
-
-  /**
-   * Returns XP needed to go from one level to another.
-   * @param {number} fromLevel - Starting level
-   * @param {number} toLevel - Target level
-   * @returns {number} XP required (0 if toLevel <= fromLevel)
-   */
-  function xpForLevelRange(fromLevel, toLevel) {
-    if (toLevel <= fromLevel) return 0;
-    return totalXPForLevel(toLevel) - totalXPForLevel(fromLevel);
+    return total;
   }
 
   /**
    * Returns the level reached given a total amount of XP.
-   * @param {number} totalXP - Total accumulated XP
-   * @returns {number} The level reached
+   * @param {number} totalXP
+   * @returns {number}
    */
   function levelFromTotalXP(totalXP) {
     if (totalXP <= 0) return 0;
-
     let level = 0;
-    let xpAccumulated = 0;
-
+    let accumulated = 0;
     while (true) {
-      const cost = levelUpCost(level);
-      if (xpAccumulated + cost > totalXP) break;
-      xpAccumulated += cost;
+      const cost = getXPForLevel(level + 1);
+      if (accumulated + cost > totalXP) break;
+      accumulated += cost;
       level++;
     }
-
     return level;
   }
 
   /**
-   * Calculates the XP progress within the current level.
-   * @param {number} totalXP - Total accumulated XP
+   * Calculates XP progress within the current level.
+   * @param {number} totalXP
    * @returns {{ level: number, currentXP: number, neededXP: number, progress: number }}
    */
   function levelProgress(totalXP) {
     const level = levelFromTotalXP(totalXP);
     const xpAtLevel = totalXPForLevel(level);
     const currentXP = totalXP - xpAtLevel;
-    const neededXP = levelUpCost(level);
+    const neededXP = getXPForLevel(level + 1);
     const progress = neededXP > 0 ? currentXP / neededXP : 0;
-
     return { level, currentXP, neededXP, progress };
   }
 
   /**
-   * Predicts the level after crafting a number of badges.
-   * @param {number} currentLevel - Current Steam level
-   * @param {number} currentXPInLevel - XP progress within the current level (0 to neededXP-1)
-   * @param {number} badgeCount - Number of badges to craft
-   * @returns {{ newLevel: number, newXPInLevel: number, levelsGained: number }}
+   * Predicts the level after crafting N badges.
+   * @param {number} currentLevel
+   * @param {number} currentXPInLevel - XP progress toward the next level
+   * @param {number} badgeCount
+   * @returns {{ newLevel: number, newXPInLevel: number, newXPNeeded: number, levelsGained: number, totalXPGained: number }}
    */
   function levelAfterCrafting(currentLevel, currentXPInLevel, badgeCount) {
     const currentTotalXP = totalXPForLevel(currentLevel) + currentXPInLevel;
     const xpGained = badgeCount * XP_PER_BADGE;
     const newTotalXP = currentTotalXP + xpGained;
     const progress = levelProgress(newTotalXP);
-
     return {
       newLevel: progress.level,
       newXPInLevel: progress.currentXP,
@@ -112,15 +97,16 @@ const SBT_Calculator = (() => {
   }
 
   /**
-   * Calculates how many badges need to be crafted to reach a target level.
-   * @param {number} currentLevel - Current Steam level
-   * @param {number} currentXPInLevel - XP progress within the current level
-   * @param {number} targetLevel - Desired level
-   * @returns {{ badgesNeeded: number, xpNeeded: number, achievable: boolean }}
+   * Calculates badges needed to reach a target level.
+   * "Reach level X" means your profile shows level X.
+   * @param {number} currentLevel
+   * @param {number} currentXPInLevel - XP progress toward next level
+   * @param {number} targetLevel
+   * @returns {{ badgesNeeded: number, xpNeeded: number }}
    */
   function badgesNeededForLevel(currentLevel, currentXPInLevel, targetLevel) {
     if (targetLevel <= currentLevel) {
-      return { badgesNeeded: 0, xpNeeded: 0, achievable: true };
+      return { badgesNeeded: 0, xpNeeded: 0 };
     }
 
     const currentTotalXP = totalXPForLevel(currentLevel) + currentXPInLevel;
@@ -128,18 +114,58 @@ const SBT_Calculator = (() => {
     const xpNeeded = targetTotalXP - currentTotalXP;
     const badgesNeeded = Math.ceil(xpNeeded / XP_PER_BADGE);
 
-    return { badgesNeeded, xpNeeded, achievable: true };
+    return { badgesNeeded, xpNeeded };
   }
 
-  // Public API
+  /**
+   * Returns the XP needed to go from one level to another.
+   */
+  function xpForLevelRange(fromLevel, toLevel) {
+    if (toLevel <= fromLevel) return 0;
+    return totalXPForLevel(toLevel) - totalXPForLevel(fromLevel);
+  }
+
+  /**
+   * Calculates badges needed using the user's TOTAL XP directly.
+   * This is the most accurate method since it avoids parsing level + XP-in-level separately.
+   * @param {number} totalXP - User's total accumulated XP
+   * @param {number} targetLevel - Desired level
+   * @returns {{ badgesNeeded: number, xpNeeded: number }}
+   */
+  function badgesNeededFromTotalXP(totalXP, targetLevel) {
+    const targetTotalXP = totalXPForLevel(targetLevel);
+    const xpNeeded = targetTotalXP - totalXP;
+    if (xpNeeded <= 0) return { badgesNeeded: 0, xpNeeded: 0 };
+    return { badgesNeeded: Math.ceil(xpNeeded / XP_PER_BADGE), xpNeeded };
+  }
+
+  /**
+   * Predicts the level after crafting N badges, using total XP.
+   * @param {number} totalXP - User's total accumulated XP
+   * @param {number} badgeCount - Number of badges to craft
+   * @returns {{ newLevel: number, levelsGained: number, newTotalXP: number }}
+   */
+  function levelAfterCraftingFromTotalXP(totalXP, badgeCount) {
+    const currentLevel = levelFromTotalXP(totalXP);
+    const newTotalXP = totalXP + (badgeCount * XP_PER_BADGE);
+    const newLevel = levelFromTotalXP(newTotalXP);
+    return {
+      newLevel,
+      levelsGained: newLevel - currentLevel,
+      newTotalXP
+    };
+  }
+
   return {
     XP_PER_BADGE,
-    levelUpCost,
+    getXPForLevel,
     totalXPForLevel,
     xpForLevelRange,
     levelFromTotalXP,
     levelProgress,
     levelAfterCrafting,
-    badgesNeededForLevel
+    badgesNeededForLevel,
+    badgesNeededFromTotalXP,
+    levelAfterCraftingFromTotalXP
   };
 })();

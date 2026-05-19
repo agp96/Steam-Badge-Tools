@@ -154,6 +154,33 @@ const SBT_Parser = (() => {
   }
 
   /**
+   * Extracts the user's TOTAL accumulated XP from the page.
+   * Steam shows this in the .profile_xp_block_xp element (e.g. "51,210 XP").
+   * This is the primary source for all badge-needed calculations.
+   * @returns {number} Total XP (0 if not found)
+   */
+  function parseTotalXP() {
+    // Primary: .profile_xp_block_xp contains "XX,XXX XP"
+    const xpBlock = document.querySelector('.profile_xp_block_xp');
+    if (xpBlock) {
+      const text = xpBlock.textContent || '';
+      const match = text.match(/([\d,]+)\s*XP/i);
+      if (match) {
+        return parseInt(match[1].replace(/,/g, ''), 10);
+      }
+    }
+
+    // Fallback: try to compute from level + progress
+    const level = parseUserLevel();
+    if (level > 0) {
+      const xpProgress = parseXPProgress();
+      return SBT_Calculator.totalXPForLevel(level) + xpProgress.currentXP;
+    }
+
+    return 0;
+  }
+
+  /**
    * Extracts current XP progress within the current level.
    * 
    * Steam shows XP in several formats depending on page version:
@@ -174,8 +201,8 @@ const SBT_Parser = (() => {
     if (remainingMatch) {
       const xpRemaining = parseInt(remainingMatch[1].replace(/,/g, ''), 10);
       const nextLevel = parseInt(remainingMatch[2], 10);
-      // The cost of the current level = levelUpCost(currentLevel)
-      const costOfCurrentLevel = SBT_Calculator.levelUpCost(level);
+      // Cost to go from current level to next = getXPForLevel(nextLevel)
+      const costOfCurrentLevel = SBT_Calculator.getXPForLevel(level + 1);
       result.neededXP = costOfCurrentLevel;
       result.currentXP = costOfCurrentLevel - xpRemaining;
       if (result.currentXP < 0) result.currentXP = 0;
@@ -203,7 +230,7 @@ const SBT_Parser = (() => {
       const widthMatch = style.match(/width:\s*([\d.]+)%/);
       if (widthMatch) {
         result.progress = parseFloat(widthMatch[1]) / 100;
-        const costOfCurrentLevel = SBT_Calculator.levelUpCost(level);
+        const costOfCurrentLevel = SBT_Calculator.getXPForLevel(level + 1);
         result.neededXP = costOfCurrentLevel;
         result.currentXP = Math.round(costOfCurrentLevel * result.progress);
         return result;
@@ -212,82 +239,115 @@ const SBT_Parser = (() => {
 
     // Strategy 4: If we have the level but no XP info, use 0 progress
     if (level > 0) {
-      result.neededXP = SBT_Calculator.levelUpCost(level);
+      result.neededXP = SBT_Calculator.getXPForLevel(level + 1);
     }
 
     return result;
   }
 
   /**
-   * Fetches the booster creator page to get the definitive list
-   * of games eligible for booster packs.
+   * Fetches the booster eligibility list from Steam's dedicated endpoint.
+   * This is the same endpoint used by the "View what booster packs I can receive"
+   * button on the badges page.
    * 
-   * The booster creator page contains a CBoosterCreatorPage.Init() call
-   * with all eligible appIds, or a <select> dropdown with game options.
+   * URL: https://steamcommunity.com/my/ajaxgetboostereligibility/
+   * Returns HTML with the list of eligible games.
    * 
    * @returns {Promise<{ count: number, games: Array<{appId: number, name: string}> }>}
    */
   async function fetchBoosterEligibleGames() {
     try {
-      const response = await fetch('https://steamcommunity.com/tradingcards/boostercreator/', {
+      const response = await fetch('https://steamcommunity.com/my/ajaxgetboostereligibility/', {
         credentials: 'include'
       });
 
       if (!response.ok) {
-        console.warn('[SBT] Failed to fetch booster creator page:', response.status);
+        console.warn('[SBT] Failed to fetch booster eligibility:', response.status);
         return { count: 0, games: [] };
       }
 
       const html = await response.text();
       const games = [];
 
-      // Strategy 1: Parse CBoosterCreatorPage.Init() data
-      // This contains an array of objects with appid and name
-      const initMatch = html.match(/CBoosterCreatorPage\.Init\s*\(\s*\{[\s\S]*?\}\s*,\s*(\[[\s\S]*?\])\s*\)/);
-      if (initMatch) {
-        try {
-          const gamesData = JSON.parse(initMatch[1]);
-          for (const game of gamesData) {
-            if (game.appid) {
-              games.push({
-                appId: parseInt(game.appid, 10),
-                name: game.name || `App ${game.appid}`
-              });
+      // Parse the returned HTML
+      const parser = new DOMParser();
+      const doc = parser.parseFromString(html, 'text/html');
+
+      // Strategy 1: Look for individual game items in the list
+      // Steam uses various class names for game list items
+      const itemSelectors = [
+        '.booster_eligibility_game',
+        '.booster_game_list_item',
+        '.eligible_app',
+        '[data-appid]'
+      ];
+
+      let items = null;
+      for (const sel of itemSelectors) {
+        items = doc.querySelectorAll(sel);
+        if (items.length > 0) break;
+      }
+
+      if (items && items.length > 0) {
+        for (const item of items) {
+          const appId = parseInt(
+            item.getAttribute('data-appid') || 
+            item.dataset?.appid || 
+            '', 10
+          );
+          const nameEl = item.querySelector('.booster_eligibility_game_name, .game_name, a');
+          const name = nameEl 
+            ? nameEl.textContent.trim() 
+            : (item.textContent.trim().substring(0, 80) || `App ${appId}`);
+
+          if (appId > 0) {
+            games.push({ appId, name });
+          } else if (name && name.length > 0) {
+            // No appId attribute, try to extract from links
+            const link = item.querySelector('a[href]');
+            if (link) {
+              const m = link.href.match(/\/(?:app|gamecards)\/(\d+)/);
+              if (m) games.push({ appId: parseInt(m[1], 10), name });
+            } else {
+              games.push({ appId: 0, name });
             }
           }
-        } catch (e) {
-          console.warn('[SBT] Failed to parse CBoosterCreatorPage.Init data:', e);
         }
       }
 
-      // Strategy 2: If Init parsing failed, try parsing <select> options
+      // Strategy 2: If no items found via selectors, try counting by common patterns
+      // The response may be a simple list or table
       if (games.length === 0) {
-        const parser = new DOMParser();
-        const doc = parser.parseFromString(html, 'text/html');
-        const options = doc.querySelectorAll('select#booster_game_selector option, select option[value]');
-        for (const opt of options) {
-          const appId = parseInt(opt.value, 10);
-          if (appId > 0) {
+        // Try to find any links to /app/ or /gamecards/
+        const links = doc.querySelectorAll('a[href*="/app/"], a[href*="/gamecards/"]');
+        const seen = new Set();
+        for (const link of links) {
+          const m = link.href.match(/\/(?:app|gamecards)\/(\d+)/);
+          if (m && !seen.has(m[1])) {
+            seen.add(m[1]);
             games.push({
-              appId,
-              name: opt.textContent.trim() || `App ${appId}`
+              appId: parseInt(m[1], 10),
+              name: link.textContent.trim() || `App ${m[1]}`
             });
           }
         }
       }
 
-      // Strategy 3: Search for any appid references in the page's JS data
+      // Strategy 3: If still nothing, try counting any list items or rows
       if (games.length === 0) {
-        const appidMatches = html.matchAll(/"appid"\s*:\s*(\d+)\s*,\s*"name"\s*:\s*"([^"]*)"/g);
-        for (const m of appidMatches) {
-          games.push({
-            appId: parseInt(m[1], 10),
-            name: m[2]
-          });
+        const rows = doc.querySelectorAll('li, tr, .row, .game');
+        if (rows.length > 0 && rows.length < 5000) {
+          // Only use if it looks like a reasonable game list
+          for (const row of rows) {
+            const text = row.textContent.trim();
+            if (text.length > 1 && text.length < 200) {
+              games.push({ appId: 0, name: text });
+            }
+          }
         }
       }
 
-      console.log(`[SBT] Booster creator: found ${games.length} eligible games`);
+      console.log(`[SBT] Booster eligibility: found ${games.length} eligible games`);
       return { count: games.length, games };
 
     } catch (err) {
@@ -359,6 +419,7 @@ const SBT_Parser = (() => {
     parseBadgeRow,
     parseAllBadges,
     parseUserLevel,
+    parseTotalXP,
     parseXPProgress,
     parseSessionId,
     parseUserId,

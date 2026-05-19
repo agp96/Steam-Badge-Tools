@@ -2,7 +2,7 @@
  * Steam Badge Tools — UI Renderer (Minimalist)
  * 
  * Compact panel above the badges list. No per-badge-row modifications.
- * All info in a single, dense layout without redundancy.
+ * Dropdowns are inline (not absolute) to stay within the panel bounds.
  */
 
 const SBT_UI = (() => {
@@ -28,7 +28,7 @@ const SBT_UI = (() => {
     const panel = el('div', 'sbt-panel');
     panel.id = 'sbt-main-panel';
 
-    // --- Header (clickable to collapse) ---
+    // Header
     const header = el('div', 'sbt-header');
     const headerLeft = el('div', 'sbt-header-left');
     headerLeft.appendChild(el('span', 'sbt-header-title', '🛠️ Steam Badge Tools'));
@@ -43,27 +43,21 @@ const SBT_UI = (() => {
     });
     panel.appendChild(header);
 
-    // --- Body ---
+    // Body
     const body = el('div', 'sbt-body');
-
-    // Row 1: Key stats in a compact inline layout
     body.appendChild(buildStatsRow(data));
-
-    // Row 2: Level goal calculator (inline)
     body.appendChild(buildLevelCalc(data));
-
-    // Row 3: Craft button + progress
     body.appendChild(buildCraftRow(data, callbacks));
-
     panel.appendChild(body);
 
-    // Insert into page
-    const anchor = document.querySelector('.badges_sheet, .profile_customization_area, .maincontent');
-    if (anchor) {
-      anchor.parentNode.insertBefore(panel, anchor);
+    // Insert right above .profile_xp_block, matching its size
+    const xpBlock = document.querySelector('.profile_xp_block');
+    if (xpBlock) {
+      xpBlock.parentNode.insertBefore(panel, xpBlock);
     } else {
-      const main = document.querySelector('.responsive_page_template_content, .pagecontent');
-      if (main) main.insertBefore(panel, main.firstChild);
+      // Fallback: try badges_sheet or any content wrapper
+      const fallback = document.querySelector('.badges_sheet, .profile_customization_area, .maincontent');
+      if (fallback) fallback.insertBefore(panel, fallback.firstChild);
     }
 
     _panelEl = panel;
@@ -71,43 +65,44 @@ const SBT_UI = (() => {
   }
 
   // ──────────────────────────────────────────────
-  // Stats Row — single compact line with all key numbers
+  // Stats Row
   // ──────────────────────────────────────────────
 
   function buildStatsRow(data) {
+    const container = el('div', 'sbt-stats-container');
+
+    // Top line: key stats inline
     const row = el('div', 'sbt-stats-row');
 
-    // Level: current → after craft
-    const levelStat = el('div', 'sbt-stat');
-    const levelLabel = el('span', 'sbt-stat-key', 'Level ');
-    const levelVal = el('span', 'sbt-stat-val', `${data.currentLevel}`);
-    levelStat.appendChild(levelLabel);
-    levelStat.appendChild(levelVal);
+    // XP: total XP value + level after craft
+    const xpStat = el('div', 'sbt-stat');
+    xpStat.appendChild(el('span', 'sbt-stat-val', `${data.totalXP.toLocaleString()}`));
+    xpStat.appendChild(el('span', 'sbt-stat-key', ` XP (Level ${data.currentLevel})`));
     if (data.readyToCraft > 0 && data.levelsGained > 0) {
-      const arrow = el('span', 'sbt-stat-arrow', ` → ${data.levelAfterCraft}`);
-      levelStat.appendChild(arrow);
-      const gain = el('span', 'sbt-stat-gain', ` (+${data.levelsGained})`);
-      levelStat.appendChild(gain);
+      xpStat.appendChild(el('span', 'sbt-stat-arrow', ` → Lvl ${data.levelAfterCraft}`));
+      xpStat.appendChild(el('span', 'sbt-stat-gain', ` (+${data.levelsGained})`));
     }
-    row.appendChild(levelStat);
+    row.appendChild(xpStat);
 
     addDot(row);
 
-    // Badges ready
+    // Badges ready (with inline expandable)
     const readyStat = el('div', 'sbt-stat');
     readyStat.appendChild(el('span', 'sbt-stat-val', `${data.readyToCraft}`));
     readyStat.appendChild(el('span', 'sbt-stat-key', ' badges ready'));
     if (data.readyToCraftList.length > 0) {
       const toggle = el('button', 'sbt-inline-toggle', '▾');
-      toggle.title = 'Show games';
-      const list = buildDropdown(data.readyToCraftList);
       readyStat.appendChild(toggle);
-      readyStat.appendChild(list);
+      const dropdown = buildInlineDropdown(data.readyToCraftList);
+      // Dropdown goes below the stats row, not inside the stat
+      container.appendChild(row); // append row first
       toggle.addEventListener('click', (e) => {
         e.stopPropagation();
-        const open = list.classList.toggle('sbt-open');
+        const open = dropdown.classList.toggle('sbt-open');
         toggle.textContent = open ? '▴' : '▾';
       });
+      // We'll add the dropdown after assembling the row
+      readyStat._dropdown = dropdown;
     }
     row.appendChild(readyStat);
 
@@ -115,48 +110,56 @@ const SBT_UI = (() => {
 
     // Booster eligible
     const boosterStat = el('div', 'sbt-stat');
-    boosterStat.appendChild(el('span', 'sbt-stat-val', `${data.boosterEligible}`));
+    const boosterCount = data.boosterEligible !== null ? data.boosterEligible : '…';
+    boosterStat.appendChild(el('span', 'sbt-stat-val', `${boosterCount}`));
     boosterStat.appendChild(el('span', 'sbt-stat-key', ' booster eligible'));
-    const bonusTag = el('span', 'sbt-stat-tag', `+${data.dropBonus.bonusPercent}% drop rate`);
-    boosterStat.appendChild(bonusTag);
+    boosterStat.appendChild(el('span', 'sbt-stat-tag', `+${data.dropBonus.bonusPercent}% drop rate`));
     if (data.boosterEligibleList.length > 0) {
       const toggle = el('button', 'sbt-inline-toggle', '▾');
-      toggle.title = 'Show games';
-      const list = buildDropdown(data.boosterEligibleList);
       boosterStat.appendChild(toggle);
-      boosterStat.appendChild(list);
+      const dropdown = buildInlineDropdown(data.boosterEligibleList);
       toggle.addEventListener('click', (e) => {
         e.stopPropagation();
-        const open = list.classList.toggle('sbt-open');
+        const open = dropdown.classList.toggle('sbt-open');
         toggle.textContent = open ? '▴' : '▾';
       });
+      boosterStat._dropdown = dropdown;
     }
     row.appendChild(boosterStat);
 
-    // XP mini bar (subtle, under the stats row)
-    if (data.xpProgress.progress > 0) {
-      const xpBar = el('div', 'sbt-xp-mini');
-      const fill = el('div', 'sbt-xp-mini-fill');
-      fill.style.width = `${Math.min(data.xpProgress.progress * 100, 100)}%`;
-      xpBar.appendChild(fill);
-
-      const xpLabel = el('span', 'sbt-xp-mini-label',
-        `${data.xpProgress.currentXP} / ${data.xpProgress.neededXP} XP to next level`);
-      
+    // XP mini bar
+    if (data.totalXP > 0) {
+      const progress = SBT_Calculator.levelProgress(data.totalXP);
       const xpRow = el('div', 'sbt-xp-row');
-      xpRow.appendChild(xpBar);
-      xpRow.appendChild(xpLabel);
+      const bar = el('div', 'sbt-xp-mini');
+      const fill = el('div', 'sbt-xp-mini-fill');
+      fill.style.width = `${Math.min(progress.progress * 100, 100)}%`;
+      bar.appendChild(fill);
+      xpRow.appendChild(bar);
+      xpRow.appendChild(el('span', 'sbt-xp-mini-label',
+        `${progress.currentXP} / ${progress.neededXP} XP to next level`));
       row.appendChild(xpRow);
     }
 
-    return row;
+    // Assemble: row first, then any dropdowns below it
+    if (!container.contains(row)) container.appendChild(row);
+
+    // Add dropdowns BELOW the stats row (in normal flow, inside the panel)
+    if (readyStat._dropdown) container.appendChild(readyStat._dropdown);
+    if (boosterStat._dropdown) container.appendChild(boosterStat._dropdown);
+
+    return container;
   }
 
   function addDot(parent) {
     parent.appendChild(el('span', 'sbt-dot', '·'));
   }
 
-  function buildDropdown(items) {
+  /**
+   * Builds an inline dropdown list that appears in normal document flow
+   * (below the toggle), constrained within the panel.
+   */
+  function buildInlineDropdown(items) {
     const container = el('div', 'sbt-dropdown');
     const list = el('ul', 'sbt-dropdown-list');
     items.forEach(item => {
@@ -167,7 +170,7 @@ const SBT_UI = (() => {
   }
 
   // ──────────────────────────────────────────────
-  // Level Goal Calculator — single inline row
+  // Level Goal Calculator — uses TOTAL XP
   // ──────────────────────────────────────────────
 
   function buildLevelCalc(data) {
@@ -197,7 +200,8 @@ const SBT_UI = (() => {
             ? 'Already there!' : '';
           return;
         }
-        const calc = SBT_Calculator.badgesNeededForLevel(data.currentLevel, data.xpProgress.currentXP, target);
+        // Use total XP for accurate calculation
+        const calc = SBT_Calculator.badgesNeededFromTotalXP(data.totalXP, target);
         const bonus = SBT_Booster.compareBonusAtLevel(data.currentLevel, target);
         let text = `→ ${calc.badgesNeeded} badges (${calc.xpNeeded.toLocaleString()} XP)`;
         if (bonus.improvement > 0) {
@@ -211,13 +215,12 @@ const SBT_UI = (() => {
   }
 
   // ──────────────────────────────────────────────
-  // Craft Row — button + inline progress
+  // Craft Row
   // ──────────────────────────────────────────────
 
   function buildCraftRow(data, callbacks) {
     const row = el('div', 'sbt-craft-row');
 
-    // Craft All button
     const btn = el('button', 'sbt-btn sbt-btn-craft', `⚒️ Craft All (${data.readyToCraft})`);
     btn.id = 'sbt-craft-all-btn';
     btn.disabled = data.readyToCraft === 0;
@@ -230,29 +233,24 @@ const SBT_UI = (() => {
     });
     row.appendChild(btn);
 
-    // Progress area (hidden until crafting starts)
+    // Progress (hidden until crafting)
     const progress = el('div', 'sbt-craft-inline-progress');
     progress.id = 'sbt-craft-progress';
-
     const bar = el('div', 'sbt-craft-bar');
     const fill = el('div', 'sbt-craft-bar-fill');
     fill.id = 'sbt-craft-progress-fill';
     bar.appendChild(fill);
     progress.appendChild(bar);
-
     const status = el('span', 'sbt-craft-status');
     status.id = 'sbt-craft-status';
     progress.appendChild(status);
-
     const stopBtn = el('button', 'sbt-btn sbt-btn-stop', '✕');
     stopBtn.id = 'sbt-craft-abort-btn';
     stopBtn.title = 'Stop crafting';
     stopBtn.addEventListener('click', () => SBT_Crafter.abortCrafting());
     progress.appendChild(stopBtn);
-
     row.appendChild(progress);
 
-    // Log (collapsed, shown during/after crafting)
     const log = el('div', 'sbt-craft-log');
     log.id = 'sbt-craft-progress-log';
     row.appendChild(log);
@@ -261,7 +259,7 @@ const SBT_UI = (() => {
   }
 
   // ──────────────────────────────────────────────
-  // Craft Progress Updates
+  // Craft Progress
   // ──────────────────────────────────────────────
 
   function updateCraftProgress(current, total, gameName, result) {
@@ -296,7 +294,7 @@ const SBT_UI = (() => {
   }
 
   // ──────────────────────────────────────────────
-  // Confirmation Modal
+  // Modal
   // ──────────────────────────────────────────────
 
   function showConfirmModal(title, message, onConfirm) {
@@ -333,7 +331,7 @@ const SBT_UI = (() => {
   }
 
   // ──────────────────────────────────────────────
-  // Panel State Persistence
+  // Panel State
   // ──────────────────────────────────────────────
 
   function savePanelState(collapsed) {

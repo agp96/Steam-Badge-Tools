@@ -2,7 +2,7 @@
  * Steam Badge Tools — Content Script (Entry Point)
  * 
  * Orchestrates: parse → compute → fetch boosters → render panel.
- * No modifications to individual badge rows.
+ * Uses TOTAL XP from .profile_xp_block_xp for accurate calculations.
  */
 
 (async function SBT_Main() {
@@ -10,34 +10,41 @@
 
   console.log('[SBT] Steam Badge Tools loading...');
 
-  // 1. Parse page data (synchronous)
+  // 1. Parse page data
   const badges = SBT_Parser.parseAllBadges();
   const userLevel = SBT_Parser.parseUserLevel();
+  const totalXP = SBT_Parser.parseTotalXP();
   const xpProgress = SBT_Parser.parseXPProgress();
   const pagination = SBT_Parser.parsePagination();
 
-  console.log(`[SBT] Found ${badges.length} badges. Level: ${userLevel}. XP in level: ${xpProgress.currentXP}/${xpProgress.neededXP}. Page ${pagination.currentPage}/${pagination.totalPages}`);
+  console.log(`[SBT] Found ${badges.length} badges. Level: ${userLevel}. Total XP: ${totalXP}. Page ${pagination.currentPage}/${pagination.totalPages}`);
 
   if (badges.length === 0 && userLevel === 0) {
     console.log('[SBT] No data found — not a badges page or still loading.');
     return;
   }
 
-  // 2. Compute badge stats
+  // 2. Compute stats using total XP (most accurate)
   const readyBadges = badges.filter(b => b.isReadyToCraft);
-  const craftResult = SBT_Calculator.levelAfterCrafting(userLevel, xpProgress.currentXP, readyBadges.length);
+  const craftResult = SBT_Calculator.levelAfterCraftingFromTotalXP(totalXP, readyBadges.length);
   const dropBonus = SBT_Booster.calculateDropBonus(userLevel);
 
-  // 3. Render panel immediately with badge data (booster count pending)
+  // 3. Render panel immediately (booster count pending)
   const data = {
     totalBadges: badges.length,
     readyToCraft: readyBadges.length,
-    readyToCraftList: readyBadges.map(b => b.gameName),
+    readyToCraftList: (() => {
+      // Aggregate by game name with count
+      const counts = {};
+      readyBadges.forEach(b => { counts[b.gameName] = (counts[b.gameName] || 0) + 1; });
+      return Object.entries(counts).map(([name, count]) => count > 1 ? `${name} (x${count})` : name);
+    })(),
     currentLevel: userLevel,
+    totalXP,
     xpProgress,
     levelAfterCraft: craftResult.newLevel,
     levelsGained: craftResult.levelsGained,
-    boosterEligible: null, // Will be filled async
+    boosterEligible: null,
     boosterEligibleList: [],
     dropBonus,
     pagination
@@ -51,15 +58,10 @@
     const boosterData = await SBT_Parser.fetchBoosterEligibleGames();
     data.boosterEligible = boosterData.count;
     data.boosterEligibleList = boosterData.games.map(g => g.name);
+    console.log(`[SBT] Booster eligible: ${boosterData.count} games.`);
 
-    // Update the weekly estimate with real data
-    const weeklyEstimate = SBT_Booster.estimateWeeklyBoosters(boosterData.count, userLevel);
-
-    console.log(`[SBT] Booster eligible: ${boosterData.count} games. Drop bonus: ${dropBonus.description}`);
-
-    // Re-render panel with complete data
+    // Re-render with complete data
     SBT_UI.renderPanel(data, { onCraftAll: handleCraftAll });
-    console.log('[SBT] Panel updated with booster data.');
   } catch (err) {
     console.error('[SBT] Failed to fetch booster data:', err);
   }
