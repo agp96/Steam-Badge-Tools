@@ -74,23 +74,63 @@ const SBT_Parser = (() => {
         badge.isFoil = true;
       }
 
-      // Badge level
-      const badgeInfoEl = row.querySelector('.badge_info_description');
-      if (badgeInfoEl) {
-        const infoText = badgeInfoEl.textContent || '';
-        const levelMatch = infoText.match(/Level\s+(\d+)/i);
-        if (levelMatch) badge.badgeLevel = parseInt(levelMatch[1], 10);
-
-        const cardsMatch = infoText.match(/(\d+)\s+of\s+(\d+)\s+cards?\s+collected/i);
-        if (cardsMatch) {
-          badge.cardsCollected = parseInt(cardsMatch[1], 10);
-          badge.cardsTotal = parseInt(cardsMatch[2], 10);
+      // Badge level — search multiple locations
+      const levelSelectors = [
+        '.badge_info_description',
+        '.badge_info_title',
+        '.badge_info',
+        '.badge_content'
+      ];
+      for (const sel of levelSelectors) {
+        const infoEl = row.querySelector(sel);
+        if (infoEl) {
+          const infoText = infoEl.textContent || '';
+          const levelMatch = infoText.match(/(?:Level|Nivel)\s+(\d+)/i);
+          if (levelMatch) {
+            badge.badgeLevel = parseInt(levelMatch[1], 10);
+            break;
+          }
         }
       }
 
-      // Drops remaining
+      // Fallback: search entire row text for "Level X"
+      if (badge.badgeLevel === 0) {
+        const fullRowText = row.textContent || '';
+        const fallbackMatch = fullRowText.match(/(?:Level|Nivel)\s+(\d+)/i);
+        if (fallbackMatch) {
+          badge.badgeLevel = parseInt(fallbackMatch[1], 10);
+        }
+      }
+
+      // Cards collected — search multiple selectors and formats
+      const cardSelectors = ['.progress_info_bold', '.badge_info_description', '.badge_progress_info'];
+      for (const sel of cardSelectors) {
+        const cardEl = row.querySelector(sel);
+        if (cardEl) {
+          const cardText = cardEl.textContent || '';
+          // Match "X de Y" (Spanish) or "X of Y" (English)
+          const cardsMatch = cardText.match(/(\d+)\s+(?:de|of)\s+(\d+)/i);
+          if (cardsMatch) {
+            badge.cardsCollected = parseInt(cardsMatch[1], 10);
+            badge.cardsTotal = parseInt(cardsMatch[2], 10);
+            break;
+          }
+        }
+      }
+
+      // Fallback: search entire row text for card progress
+      if (badge.cardsTotal === 0) {
+        const rowText = row.textContent || '';
+        const fallbackCards = rowText.match(/(\d+)\s+(?:de|of)\s+(\d+)\s+(?:cromos|cards?)/i);
+        if (fallbackCards) {
+          badge.cardsCollected = parseInt(fallbackCards[1], 10);
+          badge.cardsTotal = parseInt(fallbackCards[2], 10);
+        }
+      }
+
+      // Drops remaining (English: "X card drops remaining", Spanish: "X entregas de cromos restantes")
       const fullText = row.textContent || '';
-      const dropsMatch = fullText.match(/(\d+)\s+card\s+drops?\s+remaining/i);
+      const dropsMatch = fullText.match(/(\d+)\s+(?:card\s+drops?\s+remaining|entregas?\s+de\s+cromos?\s+restantes?)/i);
       if (dropsMatch) badge.dropsRemaining = parseInt(dropsMatch[1], 10);
 
       // Ready to craft
@@ -146,7 +186,7 @@ const SBT_Parser = (() => {
     // Fallback: search for "Level X" in the badge info area
     const badgeArea = document.querySelector('.profile_header_badgeinfo');
     if (badgeArea) {
-      const match = badgeArea.textContent.match(/Level\s+(\d+)/i);
+      const match = badgeArea.textContent.match(/(?:Level|Nivel)\s+(\d+)/i);
       if (match) return parseInt(match[1], 10);
     }
 
@@ -155,26 +195,33 @@ const SBT_Parser = (() => {
 
   /**
    * Extracts the user's TOTAL accumulated XP from the page.
-   * Steam shows this in the .profile_xp_block_xp element (e.g. "51,210 XP").
+   * Steam shows this in the .profile_xp_block_xp element (e.g. "51,210 XP" or "51.210 XP").
    * This is the primary source for all badge-needed calculations.
    * @returns {number} Total XP (0 if not found)
    */
   function parseTotalXP() {
-    // Primary: .profile_xp_block_xp contains "XX,XXX XP"
+    // Primary: .profile_xp_block_xp contains the total XP value
     const xpBlock = document.querySelector('.profile_xp_block_xp');
     if (xpBlock) {
-      const text = xpBlock.textContent || '';
-      const match = text.match(/([\d,]+)\s*XP/i);
-      if (match) {
-        return parseInt(match[1].replace(/,/g, ''), 10);
-      }
+      const rawText = xpBlock.textContent.trim();
+      console.log('[SBT] XP texto RAW:', rawText);
+
+      // Keep ONLY digits — strip letters, separators, spaces, everything
+      const digitsOnly = rawText.replace(/\D/g, '');
+      const xp = parseInt(digitsOnly, 10);
+
+      console.log('[SBT] XP parseado:', xp);
+
+      if (!isNaN(xp) && xp > 0) return xp;
     }
 
     // Fallback: try to compute from level + progress
     const level = parseUserLevel();
     if (level > 0) {
       const xpProgress = parseXPProgress();
-      return SBT_Calculator.totalXPForLevel(level) + xpProgress.currentXP;
+      const total = SBT_Calculator.totalXPForLevel(level) + xpProgress.currentXP;
+      console.log('[SBT] XP fallback (level + progress):', total);
+      return total;
     }
 
     return 0;
@@ -273,9 +320,13 @@ const SBT_Parser = (() => {
       const parser = new DOMParser();
       const doc = parser.parseFromString(html, 'text/html');
 
+      // Debug: log a snippet of the HTML to verify structure
+      console.log('[SBT] Booster eligibility HTML snippet:', html.substring(0, 500));
+
       // Strategy 1: Look for individual game items in the list
-      // Steam uses various class names for game list items
+      // .booster_game_selector_app is the actual class Steam uses in the popup
       const itemSelectors = [
+        '.booster_game_selector_app',
         '.booster_eligibility_game',
         '.booster_game_list_item',
         '.eligible_app',
@@ -285,6 +336,7 @@ const SBT_Parser = (() => {
       let items = null;
       for (const sel of itemSelectors) {
         items = doc.querySelectorAll(sel);
+        console.log(`[SBT] Selector "${sel}" matched ${items.length} items`);
         if (items.length > 0) break;
       }
 
@@ -415,9 +467,93 @@ const SBT_Parser = (() => {
     return result;
   }
 
+  /**
+   * Detects the total number of badge pages from pageLinks.
+   * @param {Document} doc - Document to search in
+   * @returns {number}
+   */
+  function detectTotalPages(doc) {
+    const pageLinks = doc.querySelectorAll('.pageLinks a.pagelink');
+    let maxPage = 1;
+    pageLinks.forEach(link => {
+      const num = parseInt(link.textContent.trim(), 10);
+      if (!isNaN(num) && num > maxPage) maxPage = num;
+    });
+    return maxPage;
+  }
+
+  /**
+   * Parses badge rows from an HTML document (can be parsed from fetch response).
+   * @param {Document} doc
+   * @returns {object[]}
+   */
+  function parseBadgesFromDoc(doc) {
+    const rows = doc.querySelectorAll('.badge_row');
+    const badges = [];
+    rows.forEach(row => {
+      const parsed = parseBadgeRow(row);
+      if (parsed && parsed.gameName) badges.push(parsed);
+    });
+    return badges;
+  }
+
+  /**
+   * Fetches and parses ALL badge pages (not just the current one).
+   * Detects total pages from .pageLinks, then fetches each page.
+   * @param {Function} onProgress - Optional callback(currentPage, totalPages)
+   * @returns {Promise<object[]>} All badges from all pages
+   */
+  async function fetchAllBadges(onProgress) {
+    const baseUrl = window.location.origin + window.location.pathname;
+
+    // Page 1 = current DOM (already loaded, no need to fetch)
+    const page1Badges = parseAllBadges();
+    const totalPages = detectTotalPages(document);
+
+    console.log(`[SBT] Total badge pages: ${totalPages}`);
+
+    if (totalPages <= 1) {
+      return page1Badges;
+    }
+
+    const allBadges = [...page1Badges];
+    if (onProgress) onProgress(1, totalPages);
+
+    // Fetch pages 2..N
+    for (let p = 2; p <= totalPages; p++) {
+      try {
+        console.log(`[SBT] Fetching badge page ${p}/${totalPages}...`);
+        const response = await fetch(`${baseUrl}?p=${p}`, {
+          credentials: 'include'
+        });
+
+        if (!response.ok) {
+          console.warn(`[SBT] Page ${p} returned ${response.status}`);
+          continue;
+        }
+
+        const html = await response.text();
+        const parser = new DOMParser();
+        const doc = parser.parseFromString(html, 'text/html');
+        const pageBadges = parseBadgesFromDoc(doc);
+
+        console.log(`[SBT] Page ${p}: found ${pageBadges.length} badges`);
+        allBadges.push(...pageBadges);
+
+        if (onProgress) onProgress(p, totalPages);
+      } catch (err) {
+        console.error(`[SBT] Error fetching page ${p}:`, err);
+      }
+    }
+
+    console.log(`[SBT] Total badges across all pages: ${allBadges.length}`);
+    return allBadges;
+  }
+
   return {
     parseBadgeRow,
     parseAllBadges,
+    fetchAllBadges,
     parseUserLevel,
     parseTotalXP,
     parseXPProgress,

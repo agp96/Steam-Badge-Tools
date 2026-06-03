@@ -174,6 +174,44 @@
 .sbt-dropdown-list li:nth-child(odd) { background: rgba(255,255,255,0.03); }
 .sbt-dropdown-list li:hover { background: rgba(102,192,244,0.1); }
 
+.sbt-drop-name { color: var(--sbt-text-bright); }
+.sbt-drop-info { color: var(--sbt-text-muted); font-size: 11px; }
+
+/* ── Sort Bar ── */
+.sbt-sort-bar {
+  display: flex;
+  gap: 4px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--sbt-border);
+  background: rgba(0,0,0,0.15);
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+
+.sbt-sort-btn {
+  background: rgba(255,255,255,0.06);
+  border: 1px solid rgba(255,255,255,0.1);
+  color: var(--sbt-text-muted);
+  font-size: 10px;
+  font-family: var(--sbt-font);
+  padding: 2px 8px;
+  border-radius: 3px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.sbt-sort-btn:hover {
+  background: rgba(102,192,244,0.15);
+  color: var(--sbt-text-bright);
+}
+
+.sbt-sort-btn.sbt-sort-active {
+  background: rgba(102,192,244,0.2);
+  border-color: var(--sbt-accent);
+  color: var(--sbt-accent);
+}
+
 /* ── XP Mini Bar ── */
 .sbt-xp-row {
   display: flex;

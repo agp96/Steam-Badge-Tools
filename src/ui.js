@@ -32,6 +32,12 @@ const SBT_UI = (() => {
     const header = el('div', 'sbt-header');
     const headerLeft = el('div', 'sbt-header-left');
     headerLeft.appendChild(el('span', 'sbt-header-title', '🛠️ Steam Badge Tools'));
+    if (data.totalGames > 0) {
+      headerLeft.appendChild(el('span', 'sbt-header-info', `${data.totalGames} games`));
+    }
+    if (data.totalCraftedBadges > 0) {
+      headerLeft.appendChild(el('span', 'sbt-header-info', `${data.totalCraftedBadges} crafted`));
+    }
     if (data.readyToCraft > 0) {
       headerLeft.appendChild(el('span', 'sbt-header-badge', `${data.readyToCraft} ready`));
     }
@@ -88,8 +94,9 @@ const SBT_UI = (() => {
 
     // Badges ready (with inline expandable)
     const readyStat = el('div', 'sbt-stat');
-    readyStat.appendChild(el('span', 'sbt-stat-val', `${data.readyToCraft}`));
-    readyStat.appendChild(el('span', 'sbt-stat-key', ' badges ready'));
+    const badgeCountText = data.loadingBadges ? '…' : `${data.readyToCraft}`;
+    readyStat.appendChild(el('span', 'sbt-stat-val', badgeCountText));
+    readyStat.appendChild(el('span', 'sbt-stat-key', data.loadingBadges ? ' loading pages…' : ' badges ready'));
     if (data.readyToCraftList.length > 0) {
       const toggle = el('button', 'sbt-inline-toggle', '▾');
       readyStat.appendChild(toggle);
@@ -156,16 +163,105 @@ const SBT_UI = (() => {
   }
 
   /**
-   * Builds an inline dropdown list that appears in normal document flow
-   * (below the toggle), constrained within the panel.
+   * Builds an inline dropdown list with sort controls.
+   * Items can be:
+   *   - strings (plain text, no sorting)
+   *   - { gameName, badgeCount, badgeLevel, nextLevel, cardsCollected, cardsTotal } (badge-ready)
+   *   - { gameName, badgeLevel, cardsCollected, cardsTotal } (booster-eligible)
    */
   function buildInlineDropdown(items) {
     const container = el('div', 'sbt-dropdown');
+
+    // Sortable if items are objects (not plain strings)
+    const isSortable = items.length > 0 && typeof items[0] !== 'string';
+
+    if (isSortable) {
+      const sortBar = el('div', 'sbt-sort-bar');
+      let currentSort = 'name';
+      let ascending = true;
+
+      const btnName = el('button', 'sbt-sort-btn sbt-sort-active', 'Name ↑');
+      const btnCards = el('button', 'sbt-sort-btn', 'Cards');
+      const btnLevel = el('button', 'sbt-sort-btn', 'Level');
+
+      function setActive(activeBtn, label, asc) {
+        [btnName, btnCards, btnLevel].forEach(b => b.classList.remove('sbt-sort-active'));
+        activeBtn.classList.add('sbt-sort-active');
+        activeBtn.textContent = `${label} ${asc ? '↑' : '↓'}`;
+        if (activeBtn !== btnName) btnName.textContent = 'Name';
+        if (activeBtn !== btnCards) btnCards.textContent = 'Cards';
+        if (activeBtn !== btnLevel) btnLevel.textContent = 'Level';
+      }
+
+      function sortAndRender(sortKey) {
+        if (currentSort === sortKey) {
+          ascending = !ascending;
+        } else {
+          currentSort = sortKey;
+          ascending = sortKey === 'name';
+        }
+
+        const sorted = [...items].sort((a, b) => {
+          let cmp = 0;
+          if (sortKey === 'cards') {
+            cmp = (a.cardsCollected || 0) - (b.cardsCollected || 0);
+          } else if (sortKey === 'level') {
+            cmp = (a.badgeLevel || 0) - (b.badgeLevel || 0);
+          } else {
+            cmp = (a.gameName || '').localeCompare(b.gameName || '');
+          }
+          return ascending ? cmp : -cmp;
+        });
+
+        renderList(sorted);
+        if (sortKey === 'name') setActive(btnName, 'Name', ascending);
+        else if (sortKey === 'cards') setActive(btnCards, 'Cards', ascending);
+        else if (sortKey === 'level') setActive(btnLevel, 'Level', ascending);
+      }
+
+      btnName.addEventListener('click', (e) => { e.stopPropagation(); sortAndRender('name'); });
+      btnCards.addEventListener('click', (e) => { e.stopPropagation(); sortAndRender('cards'); });
+      btnLevel.addEventListener('click', (e) => { e.stopPropagation(); sortAndRender('level'); });
+
+      sortBar.appendChild(btnName);
+      sortBar.appendChild(btnCards);
+      sortBar.appendChild(btnLevel);
+      container.appendChild(sortBar);
+    }
+
     const list = el('ul', 'sbt-dropdown-list');
-    items.forEach(item => {
-      list.appendChild(el('li', '', typeof item === 'string' ? item : item.gameName));
-    });
     container.appendChild(list);
+
+    function renderList(sortedItems) {
+      list.innerHTML = '';
+      sortedItems.forEach(item => {
+        const li = document.createElement('li');
+        if (typeof item === 'string') {
+          li.textContent = item;
+        } else if (item.gameName) {
+          li.appendChild(el('span', 'sbt-drop-name', item.gameName));
+          if (item.badgeCount) {
+            // Badge-ready: "Game — 1 badge ready · Lvl 3 → Lvl 4 · 12/12 cards"
+            let info = ` — ${item.badgeCount} badge${item.badgeCount > 1 ? 's' : ''} ready`;
+            info += ` · Lvl ${item.badgeLevel} → Lvl ${item.nextLevel || item.badgeLevel + 1}`;
+            if (item.cardsTotal > 0) {
+              info += ` · ${item.cardsCollected}/${item.cardsTotal} cards`;
+            }
+            li.appendChild(el('span', 'sbt-drop-info', info));
+          } else {
+            // Booster-eligible: "Game — Lvl 3 · 3/5 cards"
+            let info = ` — Lvl ${item.badgeLevel}`;
+            if (item.cardsTotal > 0) {
+              info += ` · ${item.cardsCollected}/${item.cardsTotal} cards`;
+            }
+            li.appendChild(el('span', 'sbt-drop-info', info));
+          }
+        }
+        list.appendChild(li);
+      });
+    }
+
+    renderList(items);
     return container;
   }
 
