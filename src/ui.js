@@ -31,14 +31,17 @@ const SBT_UI = (() => {
     // Header
     const header = el('div', 'sbt-header');
     const headerLeft = el('div', 'sbt-header-left');
-    headerLeft.appendChild(el('span', 'sbt-header-title', '🛠️ Steam Badge Tools'));
+    headerLeft.appendChild(el('span', 'sbt-header-title', 'Steam Badge Tools'));
     if (data.totalGames > 0) {
-      headerLeft.appendChild(el('span', 'sbt-header-info', `${data.totalGames} games`));
+      headerLeft.appendChild(el('span', 'sbt-header-sep', '|'));
+      headerLeft.appendChild(el('span', 'sbt-header-stat', `${data.totalGames} games`));
     }
     if (data.totalCraftedBadges > 0) {
-      headerLeft.appendChild(el('span', 'sbt-header-info', `${data.totalCraftedBadges} crafted`));
+      headerLeft.appendChild(el('span', 'sbt-header-sep', '|'));
+      headerLeft.appendChild(el('span', 'sbt-header-stat', `${data.totalCraftedBadges} crafted`));
     }
     if (data.readyToCraft > 0) {
+      headerLeft.appendChild(el('span', 'sbt-header-sep', '|'));
       headerLeft.appendChild(el('span', 'sbt-header-badge', `${data.readyToCraft} ready`));
     }
     header.appendChild(headerLeft);
@@ -174,6 +177,7 @@ const SBT_UI = (() => {
 
     // Sortable if items are objects (not plain strings)
     const isSortable = items.length > 0 && typeof items[0] !== 'string';
+    const isBadgeReady = isSortable && !!items[0].badgeCount;
 
     if (isSortable) {
       const sortBar = el('div', 'sbt-sort-bar');
@@ -181,16 +185,18 @@ const SBT_UI = (() => {
       let ascending = true;
 
       const btnName = el('button', 'sbt-sort-btn sbt-sort-active', 'Name ↑');
-      const btnCards = el('button', 'sbt-sort-btn', 'Cards');
       const btnLevel = el('button', 'sbt-sort-btn', 'Level');
+      const btnCards = isBadgeReady ? null : el('button', 'sbt-sort-btn', 'Cards');
+      const allBtns = [btnName, btnLevel];
+      if (btnCards) allBtns.push(btnCards);
 
       function setActive(activeBtn, label, asc) {
-        [btnName, btnCards, btnLevel].forEach(b => b.classList.remove('sbt-sort-active'));
+        allBtns.forEach(b => b.classList.remove('sbt-sort-active'));
         activeBtn.classList.add('sbt-sort-active');
         activeBtn.textContent = `${label} ${asc ? '↑' : '↓'}`;
         if (activeBtn !== btnName) btnName.textContent = 'Name';
-        if (activeBtn !== btnCards) btnCards.textContent = 'Cards';
         if (activeBtn !== btnLevel) btnLevel.textContent = 'Level';
+        if (btnCards && activeBtn !== btnCards) btnCards.textContent = 'Cards';
       }
 
       function sortAndRender(sortKey) {
@@ -215,17 +221,17 @@ const SBT_UI = (() => {
 
         renderList(sorted);
         if (sortKey === 'name') setActive(btnName, 'Name', ascending);
-        else if (sortKey === 'cards') setActive(btnCards, 'Cards', ascending);
         else if (sortKey === 'level') setActive(btnLevel, 'Level', ascending);
+        else if (sortKey === 'cards' && btnCards) setActive(btnCards, 'Cards', ascending);
       }
 
       btnName.addEventListener('click', (e) => { e.stopPropagation(); sortAndRender('name'); });
-      btnCards.addEventListener('click', (e) => { e.stopPropagation(); sortAndRender('cards'); });
       btnLevel.addEventListener('click', (e) => { e.stopPropagation(); sortAndRender('level'); });
+      if (btnCards) btnCards.addEventListener('click', (e) => { e.stopPropagation(); sortAndRender('cards'); });
 
       sortBar.appendChild(btnName);
-      sortBar.appendChild(btnCards);
       sortBar.appendChild(btnLevel);
+      if (btnCards) sortBar.appendChild(btnCards);
       container.appendChild(sortBar);
     }
 
@@ -241,18 +247,17 @@ const SBT_UI = (() => {
         } else if (item.gameName) {
           li.appendChild(el('span', 'sbt-drop-name', item.gameName));
           if (item.badgeCount) {
-            // Badge-ready: "Game — 1 badge ready · Lvl 3 → Lvl 4 · 12/12 cards"
+            // Badge-ready: "Game — 1 badge ready · Lvl 3 → Lvl 4" (no cards)
             let info = ` — ${item.badgeCount} badge${item.badgeCount > 1 ? 's' : ''} ready`;
             info += ` · Lvl ${item.badgeLevel} → Lvl ${item.nextLevel || item.badgeLevel + 1}`;
-            if (item.cardsTotal > 0) {
-              info += ` · ${item.cardsCollected}/${item.cardsTotal} cards`;
-            }
             li.appendChild(el('span', 'sbt-drop-info', info));
           } else {
-            // Booster-eligible: "Game — Lvl 3 · 3/5 cards"
+            // Booster-eligible: "Game — Lvl 3 · 3/5 cards" or "Game — Lvl 0 · 0 cards"
             let info = ` — Lvl ${item.badgeLevel}`;
             if (item.cardsTotal > 0) {
-              info += ` · ${item.cardsCollected}/${item.cardsTotal} cards`;
+              info += ` · ${item.cardsCollected || 0}/${item.cardsTotal} cards`;
+            } else {
+              info += ` · ${item.cardsCollected || 0} cards`;
             }
             li.appendChild(el('span', 'sbt-drop-info', info));
           }

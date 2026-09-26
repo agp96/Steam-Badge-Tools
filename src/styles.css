@@ -65,6 +65,18 @@
   border-radius: 8px;
 }
 
+.sbt-header-sep {
+  color: rgba(255,255,255,0.15);
+  font-size: 12px;
+  margin: 0 2px;
+}
+
+.sbt-header-stat {
+  font-size: 11px;
+  color: var(--sbt-text-muted);
+  letter-spacing: 0.2px;
+}
+
 .sbt-collapse-icon {
   font-size: 11px;
   color: var(--sbt-text-muted);
@@ -183,7 +195,7 @@
   gap: 4px;
   padding: 6px 8px;
   border-bottom: 1px solid var(--sbt-border);
-  background: rgba(0,0,0,0.15);
+  background: #1b2838;
   position: sticky;
   top: 0;
   z-index: 1;

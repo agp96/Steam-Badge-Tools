@@ -103,10 +103,13 @@ const SBT_Parser = (() => {
       }
 
       // Cards collected — search multiple selectors and formats
-      const cardSelectors = ['.progress_info_bold', '.badge_info_description', '.badge_progress_info'];
+      const cardSelectors = [
+        '.progress_info_bold', '.badge_info_description', '.badge_progress_info',
+        '.badge_card_set_text', '.badge_info', '.badge_title_stats', '.badge_title'
+      ];
       for (const sel of cardSelectors) {
-        const cardEl = row.querySelector(sel);
-        if (cardEl) {
+        const cardEls = row.querySelectorAll(sel);
+        for (const cardEl of cardEls) {
           const cardText = cardEl.textContent || '';
           // Match "X de Y" (Spanish) or "X of Y" (English)
           const cardsMatch = cardText.match(/(\d+)\s+(?:de|of)\s+(\d+)/i);
@@ -116,17 +119,45 @@ const SBT_Parser = (() => {
             break;
           }
         }
+        if (badge.cardsTotal > 0) break;
       }
 
-      // Fallback: search entire row text for card progress
+      // Fallback 1: "X de Y" in full row text (require "cromos/cards" nearby to avoid matching Level text)
       if (badge.cardsTotal === 0) {
         const rowText = row.textContent || '';
-        const fallbackCards = rowText.match(/(\d+)\s+(?:de|of)\s+(\d+)\s+(?:cromos|cards?)/i);
+        const fallbackCards = rowText.match(/(\d+)\s+(?:de|of)\s+(\d+)\s*(?:cromos|cartas|cards)/i);
         if (fallbackCards) {
           badge.cardsCollected = parseInt(fallbackCards[1], 10);
           badge.cardsTotal = parseInt(fallbackCards[2], 10);
         }
       }
+
+      // Fallback 2: Completed badge — "todos los X cromos" / "all X cards collected"
+      if (badge.cardsTotal === 0) {
+        const rowText = row.textContent || '';
+        const completedES = rowText.match(/todos\s+los\s+(\d+)\s+(?:cromos|cartas)/i);
+        const completedEN = rowText.match(/all\s+(\d+)\s+cards?\s+collected/i);
+        const completed = completedES || completedEN;
+        if (completed) {
+          badge.cardsTotal = parseInt(completed[1], 10);
+          badge.cardsCollected = badge.cardsTotal; // all collected
+        }
+      }
+
+      // Fallback 3: badge_title_stats often has "X cards" for total card count
+      if (badge.cardsTotal === 0) {
+        const statsEl = row.querySelector('.badge_title_stats_card');
+        if (statsEl) {
+          const statsText = statsEl.textContent || '';
+          const totalMatch = statsText.match(/(\d+)\s*(?:cromos|cartas|cards)/i);
+          if (totalMatch) {
+            badge.cardsTotal = parseInt(totalMatch[1], 10);
+          }
+        }
+      }
+
+      // Debug: log card info for all badges
+      console.log(`[SBT] Parse: "${badge.gameName}" | Lvl ${badge.badgeLevel} | cards: ${badge.cardsCollected}/${badge.cardsTotal}`);
 
       // Drops remaining (English: "X card drops remaining", Spanish: "X entregas de cromos restantes")
       const fullText = row.textContent || '';
