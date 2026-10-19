@@ -974,3 +974,18 @@
   padding: 6px 12px;
   font-size: 12px;
 }
+
+.sbt-ods-sync-btn {
+  background: none;
+  border: none;
+  color: var(--sbt-accent);
+  font-size: 11px;
+  font-family: var(--sbt-font);
+  cursor: pointer;
+  padding: 0;
+  text-decoration: underline;
+}
+
+.sbt-ods-sync-btn:hover {
+  color: var(--sbt-accent-hover);
+}

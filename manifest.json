@@ -18,10 +18,19 @@
   ],
   "host_permissions": [
     "*://steamcommunity.com/*",
-    "https://www.cheapshark.com/*"
+    "https://www.cheapshark.com/*",
+    "https://api.frankfurter.app/*",
+    "https://*.onedrive.live.com/*",
+    "https://onedrive.live.com/*",
+    "https://*.1drv.com/*",
+    "https://*.1drv.ms/*",
+    "https://1drv.ms/*",
+    "https://*.sharepoint.com/*",
+    "https://api.onedrive.com/*"
   ],
   "background": {
     "scripts": [
+      "src/ods_parser.js",
       "src/background.js"
     ]
   },
