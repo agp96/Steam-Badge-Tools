@@ -446,3 +446,531 @@
   .sbt-dot { display: none; }
   .sbt-calc-row { flex-direction: column; align-items: flex-start; }
 }
+
+
+
+/* ==========================================================================
+   Steam Badge Tools - Inventory Toolbar & Selection Styles
+   ========================================================================== */
+
+.sbt-inv-toolbar {
+  font-family: var(--sbt-font);
+  background: var(--sbt-bg);
+  border: 1px solid var(--sbt-border);
+  border-radius: var(--sbt-radius);
+  padding: 8px 12px;
+  margin: 10px 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
+  color: var(--sbt-text);
+  box-sizing: border-box;
+  z-index: 20;
+}
+
+.sbt-inv-toolbar-brand {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  font-size: 13px;
+  color: var(--sbt-text-bright);
+}
+
+.sbt-inv-toolbar-icon {
+  color: var(--sbt-accent);
+}
+
+.sbt-inv-toolbar-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* Common SBT buttons */
+.sbt-btn {
+  font-family: var(--sbt-font);
+  font-size: 12px;
+  padding: 5px 10px;
+  background: rgba(0, 0, 0, 0.3);
+  color: var(--sbt-text-bright);
+  border: 1px solid var(--sbt-border);
+  border-radius: var(--sbt-radius);
+  cursor: pointer;
+  transition: all 0.15s ease;
+  user-select: none;
+}
+
+.sbt-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.1);
+  border-color: var(--sbt-accent);
+}
+
+.sbt-btn-sm {
+  font-size: 11px;
+  padding: 3px 8px;
+}
+
+.sbt-btn-active {
+  background: var(--sbt-accent-dim) !important;
+  border-color: var(--sbt-accent) !important;
+  color: #fff !important;
+  font-weight: 600;
+}
+
+.sbt-btn-primary {
+  background: #195b87;
+  border-color: var(--sbt-accent);
+  color: #fff;
+  font-weight: 600;
+}
+
+.sbt-btn-primary:hover:not(:disabled) {
+  background: #2076b0;
+}
+
+.sbt-btn-green {
+  background: var(--sbt-green);
+  border-color: #6ec438;
+  color: #fff;
+  font-weight: 600;
+}
+
+.sbt-btn-green:hover:not(:disabled) {
+  background: var(--sbt-green-hover);
+}
+
+.sbt-btn-secondary {
+  background: transparent;
+  color: var(--sbt-text-muted);
+}
+
+.sbt-btn-disabled,
+.sbt-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed !important;
+  filter: grayscale(0.5);
+}
+
+/* Selection Mode visual cues on Steam items */
+.sbt-selection-mode-active .itemHolder {
+  cursor: pointer !important;
+}
+
+.sbt-selection-mode-active .itemHolder:hover {
+  outline: 2px solid var(--sbt-accent-dim);
+}
+
+.itemHolder.sbt-item-selected {
+  outline: 3px solid #66c0f4 !important;
+  box-shadow: 0 0 10px rgba(102, 192, 244, 0.7) !important;
+  position: relative;
+}
+
+.itemHolder.sbt-item-selected::after {
+  content: "\2714";
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  background: #66c0f4;
+  color: #101822;
+  font-weight: bold;
+  font-size: 11px;
+  width: 16px;
+  height: 16px;
+  line-height: 16px;
+  text-align: center;
+  border-radius: 50%;
+  z-index: 10;
+  pointer-events: none;
+}
+
+/* ==========================================================================
+   Steam Badge Tools - Mass Selling Modal
+   ========================================================================== */
+
+.sbt-modal-overlay {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: rgba(0, 0, 0, 0.75);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 10000;
+  backdrop-filter: blur(2px);
+}
+
+.sbt-sell-modal {
+  background: var(--sbt-bg-dark);
+  border: 1px solid var(--sbt-border);
+  border-radius: var(--sbt-radius);
+  width: 900px;
+  max-width: 95vw;
+  max-height: 90vh;
+  display: flex;
+  flex-direction: column;
+  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.7);
+  color: var(--sbt-text);
+  overflow: hidden;
+  animation: sbtFadeIn 0.15s ease-out;
+}
+
+@keyframes sbtFadeIn {
+  from { opacity: 0; transform: scale(0.97); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+.sbt-modal-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 12px 16px;
+  background: rgba(0, 0, 0, 0.35);
+  border-bottom: 1px solid var(--sbt-border);
+}
+
+.sbt-modal-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--sbt-text-bright);
+}
+
+.sbt-modal-close {
+  background: none;
+  border: none;
+  color: var(--sbt-text-muted);
+  font-size: 20px;
+  cursor: pointer;
+  line-height: 1;
+}
+
+.sbt-modal-close:hover {
+  color: #fff;
+}
+
+.sbt-modal-adjust-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 16px;
+  background: rgba(0, 0, 0, 0.2);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+}
+
+.sbt-adjust-label {
+  font-size: 11px;
+  color: var(--sbt-text-muted);
+  margin-right: 4px;
+}
+
+/* Modal Progress Bar */
+.sbt-progress-container {
+  padding: 10px 16px;
+  background: rgba(0, 0, 0, 0.3);
+  border-bottom: 1px solid var(--sbt-border);
+}
+
+.sbt-progress-bar {
+  height: 8px;
+  background: #131c26;
+  border-radius: 4px;
+  overflow: hidden;
+  margin-bottom: 6px;
+}
+
+.sbt-progress-fill {
+  height: 100%;
+  background: linear-gradient(90deg, var(--sbt-accent), #8ad3f7);
+  width: 0%;
+  transition: width 0.2s ease;
+}
+
+.sbt-progress-text {
+  font-size: 11px;
+  color: var(--sbt-text);
+  text-align: center;
+}
+
+.sbt-hidden {
+  display: none !important;
+}
+
+/* Modal Table */
+.sbt-modal-table-wrap {
+  flex: 1;
+  overflow-y: auto;
+  overflow-x: hidden;
+  max-height: 480px;
+}
+
+.sbt-modal-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  text-align: left;
+}
+
+.sbt-modal-table th {
+  background: #172430;
+  color: var(--sbt-text-muted);
+  font-size: 11px;
+  font-weight: 600;
+  padding: 8px 10px;
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  border-bottom: 1px solid var(--sbt-border);
+}
+
+.sbt-modal-table td {
+  padding: 8px 10px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+  vertical-align: middle;
+}
+
+.sbt-item-row:hover {
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.sbt-row-excluded {
+  opacity: 0.45;
+  background: rgba(0, 0, 0, 0.2);
+}
+
+.sbt-item-thumb {
+  width: 38px;
+  height: 38px;
+  object-fit: contain;
+  display: block;
+  background: rgba(0, 0, 0, 0.25);
+  border-radius: 2px;
+  border: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.sbt-item-name {
+  color: var(--sbt-text-bright);
+  font-weight: 500;
+  display: block;
+  max-width: 250px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sbt-market-cell {
+  font-size: 11px;
+  color: var(--sbt-text-muted);
+}
+
+.sbt-input-price {
+  background: var(--sbt-bg-input);
+  border: 1px solid var(--sbt-border);
+  border-radius: var(--sbt-radius);
+  color: var(--sbt-text-bright);
+  padding: 4px 6px;
+  font-size: 12px;
+  width: 75px;
+  font-family: inherit;
+}
+
+.sbt-input-price:focus {
+  outline: none;
+  border-color: var(--sbt-accent);
+  background: #20394f;
+}
+
+.sbt-net-cell {
+  color: #a4d007;
+  font-weight: 600;
+  font-size: 12px;
+}
+
+.sbt-status-cell {
+  font-size: 11px;
+  color: var(--sbt-text-muted);
+}
+
+.sbt-status-success {
+  color: #70d83b !important;
+  font-weight: 500;
+}
+
+.sbt-status-error {
+  color: #ff6b6b !important;
+  font-weight: 500;
+}
+
+/* Modal Footer */
+.sbt-modal-footer {
+  padding: 12px 16px;
+  background: rgba(0, 0, 0, 0.35);
+  border-top: 1px solid var(--sbt-border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.sbt-modal-summary {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  font-size: 12px;
+}
+
+.sbt-summary-item {
+  color: var(--sbt-text);
+}
+
+.sbt-summary-highlight {
+  color: #a4d007;
+  font-weight: 700;
+  font-size: 13px;
+}
+
+.sbt-modal-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+
+
+/* Price Badge on Item Holder */
+.sbt-item-price-badge {
+  position: absolute;
+  bottom: 3px;
+  right: 3px;
+  background: rgba(16, 24, 34, 0.92);
+  color: #a4d007;
+  border: 1px solid #3d5c6e;
+  border-radius: 2px;
+  padding: 1px 4px;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 12px;
+  z-index: 12;
+  pointer-events: none;
+  box-shadow: 0 1px 3px rgba(0,0,0,0.5);
+  font-family: var(--sbt-font);
+}
+
+
+
+.sbt-adjust-separator {
+  color: var(--sbt-border);
+  margin: 0 4px;
+  user-select: none;
+}
+
+#sbt-sort-market-price:hover {
+  color: var(--sbt-accent-hover);
+}
+
+.sbt-sort-arrow {
+  font-size: 10px;
+  margin-left: 4px;
+}
+
+/* ==========================================================================
+   Steam Badge Tools - Fanatical Store Banner
+   ========================================================================== */
+
+.sbt-fanatical-box {
+  font-family: var(--sbt-font);
+  background: linear-gradient(135deg, var(--sbt-bg-dark) 0%, #141d29 100%);
+  border: 1px solid var(--sbt-border);
+  border-left: 4px solid #ff6a00;
+  border-radius: var(--sbt-radius);
+  padding: 10px 14px;
+  margin: 0 0 14px 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+  color: var(--sbt-text);
+  box-sizing: border-box;
+}
+
+.sbt-fanatical-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.sbt-fanatical-badge {
+  background: #ff6a00;
+  color: #ffffff;
+  font-weight: 800;
+  font-size: 11px;
+  letter-spacing: 0.6px;
+  padding: 4px 8px;
+  border-radius: 2px;
+}
+
+.sbt-fanatical-info {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.sbt-fanatical-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--sbt-text-bright);
+}
+
+.sbt-fanatical-sub {
+  font-size: 11px;
+  color: var(--sbt-text-muted);
+}
+
+.sbt-fanatical-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.sbt-fanatical-discount {
+  background: #4c6b22;
+  color: #beee11;
+  font-size: 14px;
+  font-weight: 700;
+  padding: 4px 7px;
+  border-radius: 2px;
+}
+
+.sbt-fanatical-prices {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  line-height: 1.15;
+}
+
+.sbt-fanatical-retail {
+  font-size: 10px;
+  color: var(--sbt-text-muted);
+  text-decoration: line-through;
+}
+
+.sbt-fanatical-current {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--sbt-text-bright);
+}
+
+.sbt-fanatical-btn {
+  text-decoration: none !important;
+  padding: 6px 12px;
+  font-size: 12px;
+}
