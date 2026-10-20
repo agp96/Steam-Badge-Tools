@@ -1,36 +1,99 @@
 /**
- * Steam Badge Tools — Native ODS Multi-Column Parser (Advanced Normalization & Multi-Platform Merging)
+ * Steam Badge Tools — Native ODS Multi-Column Parser (Exact Column Structure & Dynamic Section Detection)
  */
 
 const SBT_ODS = (() => {
   'use strict';
 
-  function getPlatformForCell(colIndex, rowNum) {
-    switch (colIndex) {
-      case 0: return 'Xbox';
-      case 1: return 'Steam';
-      case 2: return 'Epic Games';
-      case 3:
-        if (rowNum < 33) return null;
-        if (rowNum < 35) return 'Rockstar';
-        if (rowNum < 37) return 'Battle.net';
-        if (rowNum < 82) return 'Meta';
-        if (rowNum < 112) return 'EA';
-        if (rowNum < 146) return 'Ubisoft';
-        return 'Amazon';
-      case 4:
-        if (rowNum < 303) return 'Indiegala';
-        return 'GOG';
-      default:
-        return null;
+  // Encabezados de sección exactos para la Columna 11 (L)
+  const SECTION_HEADERS_COL11 = {
+    'rockstar': 'Rockstar',
+    'rockstar games': 'Rockstar',
+    'battle.net': 'Battle.net',
+    'battlenet': 'Battle.net',
+    'blizzard': 'Battle.net',
+    'meta rv': 'Meta',
+    'meta': 'Meta',
+    'oculus': 'Meta',
+    'ea': 'EA',
+    'ea app': 'EA',
+    'origin': 'EA',
+    'ubisoft': 'Ubisoft',
+    'uplay': 'Ubisoft',
+    'ubisoft connect': 'Ubisoft',
+    'amazon games': 'Amazon',
+    'amazon': 'Amazon',
+    'prime gaming': 'Amazon'
+  };
+
+  // Encabezados de sección exactos para la Columna 15 (P)
+  const SECTION_HEADERS_COL15 = {
+    'indiegala': 'Indiegala',
+    'gog': 'GOG',
+    'gog.com': 'GOG',
+    'gog galaxy': 'GOG'
+  };
+
+  /**
+   * Normalizador robusto de títulos de videojuegos:
+   * - Elimina acentos y diacríticos.
+   * - Expande siglas universales (GTA -> grand theft auto, COD -> call of duty, etc.).
+   * - Unifica números romanos básicos (V -> 5, IV -> 4, etc.).
+   * - Suprime palabras de versión, remaster o edición (Enhanced, Definitive, Remastered, GOTY, Deluxe...).
+   * - Quita artículos iniciales (the, a, el, la...).
+   */
+  function normalizeTitle(str) {
+    if (!str) return '';
+    let text = String(str).toLowerCase();
+
+    // 1. Quitar acentos
+    text = text.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+
+    // 2. Limpiar caracteres de puntuación y símbolos
+    text = text.replace(/[®™©:’'.,\-!?_#+/\\()[\{}|~*]/g, ' ');
+
+    // 3. Expandir acrónimos habituales
+    text = text.replace(/\bgta\s*([0-9ivx]+)?\b/gi, (m, num) => {
+      return 'grand theft auto ' + (num || '');
+    });
+    text = text.replace(/\bcod\b/gi, 'call of duty');
+    text = text.replace(/\bteso\b/gi, 'the elder scrolls online');
+    text = text.replace(/\bswtor\b/gi, 'star wars the old republic');
+
+    // 4. Normalizar números romanos comunes en títulos
+    text = text.replace(/\bvi\b/g, '6')
+               .replace(/\bv\b/g, '5')
+               .replace(/\biv\b/g, '4')
+               .replace(/\biii\b/g, '3')
+               .replace(/\bii\b/g, '2');
+
+    // 5. Eliminar sufijos comerciales, de reedición o subtítulos de versión
+    const noiseWords = [
+      'enhanced edition', 'enhanced', 'definitive edition', 'definitive',
+      'remastered edition', 'remastered', 'remake', 'goty edition', 'goty',
+      'game of the year edition', 'game of the year', 'deluxe edition', 'deluxe',
+      'collector s edition', 'collectors edition', 'standard edition', 'digital deluxe edition',
+      'ultimate edition', 'complete edition', 'complete collection', 'anniversary edition',
+      'special edition', 'premium edition', 'legacy edition', 'gold edition',
+      'director s cut', 'directors cut', 'vr edition', 'vr'
+    ];
+
+    for (const noise of noiseWords) {
+      const regex = new RegExp('\\b' + noise + '\\b', 'gi');
+      text = text.replace(regex, ' ');
     }
+
+    // 6. Quitar artículos iniciales que suelen faltar o variar
+    text = text.replace(/^(the|a|an|el|la|los|las)\s+/i, '');
+
+    return text.replace(/\s+/g, ' ').trim();
   }
 
-  const IGNORED_HEADERS = new Set([
-    'xbox', 'steam', 'epic', 'epic games', 'rockstar', 'battle.net',
-    'meta', 'ea', 'ea app', 'origin', 'ubisoft', 'amazon', 'prime gaming',
-    'indiegala', 'gog'
-  ]);
+  function isStatCell(text) {
+    if (!text) return true;
+    const lower = text.toLowerCase().trim();
+    return /^[0-9]+(\s*juegos)?$/i.test(lower) || lower === 'objetivo' || lower === 'total' || lower === 'pc' || lower === 'xbox';
+  }
 
   async function parseODSBuffer(arrayBuffer) {
     const xmlString = await extractContentXmlFromZip(arrayBuffer);
@@ -43,9 +106,31 @@ const SBT_ODS = (() => {
     const gamesMap = {};
     let totalEntries = 0;
 
+    function addGameToMap(rawTitle, platform) {
+      const clean = normalizeTitle(rawTitle);
+      if (clean.length < 2) return;
+
+      if (!gamesMap[clean]) {
+        gamesMap[clean] = {
+          originalTitles: new Set(),
+          platforms: new Set()
+        };
+      }
+
+      gamesMap[clean].originalTitles.add(rawTitle);
+      gamesMap[clean].platforms.add(platform);
+      totalEntries++;
+    }
+
     for (const table of tables) {
       const rowNodes = table.getElementsByTagNameNS('urn:oasis:names:tc:opendocument:xmlns:table:1.0', 'table-row');
       let currentCalcRow = 1;
+
+      // Estado dinámico de las secciones multi-plataforma:
+      // Columna 11 (L) inicia tras las estadísticas cuando aparece su primer encabezado ('Rockstar')
+      let activePlat11 = null;
+      // Columna 15 (P) inicia en 'Indiegala' y cambia a 'GOG' cuando encuentra el encabezado 'GOG'
+      let activePlat15 = 'Indiegala';
 
       for (let r = 0; r < rowNodes.length; r++) {
         const rowEl = rowNodes[r];
@@ -54,7 +139,8 @@ const SBT_ODS = (() => {
           10
         );
 
-        const cells = extractRowCells(rowEl, 5);
+        // Extraer hasta 20 columnas para cubrir la columna 15 (P)
+        const cells = extractRowCells(rowEl, 20);
         const isRowEmpty = cells.every(c => !c);
 
         if (!isRowEmpty) {
@@ -62,27 +148,44 @@ const SBT_ODS = (() => {
           for (let repeatIdx = 0; repeatIdx < repeatLimit; repeatIdx++) {
             const actualRowNumber = currentCalcRow + repeatIdx;
 
-            for (let col = 0; col < 5; col++) {
-              const rawText = (cells[col] || '').trim();
-              if (!rawText) continue;
-              if (IGNORED_HEADERS.has(rawText.toLowerCase())) continue;
+            // 1. Columna 0 (A): Xbox
+            const c0 = (cells[0] || '').trim();
+            if (c0 && c0.toLowerCase() !== 'xbox' && !isStatCell(c0)) {
+              addGameToMap(c0, 'Xbox');
+            }
 
-              const platformName = getPlatformForCell(col, actualRowNumber);
-              if (!platformName) continue;
+            // 2. Columna 4 (E): Steam
+            const c4 = (cells[4] || '').trim();
+            if (c4 && c4.toLowerCase() !== 'steam' && !isStatCell(c4)) {
+              addGameToMap(c4, 'Steam');
+            }
 
-              const clean = normalizeTitle(rawText);
-              if (clean.length < 2) continue;
+            // 3. Columna 8 (I): Epic Games
+            const c8 = (cells[8] || '').trim();
+            if (c8 && c8.toLowerCase() !== 'epic games' && !isStatCell(c8)) {
+              addGameToMap(c8, 'Epic Games');
+            }
 
-              if (!gamesMap[clean]) {
-                gamesMap[clean] = {
-                  originalTitles: new Set(),
-                  platforms: new Set()
-                };
+            // 4. Columna 11 (L): Multi-plataforma (Rockstar, Battle.net, Meta, EA, Ubisoft, Amazon)
+            const c11 = (cells[11] || '').trim();
+            if (c11) {
+              const lower11 = c11.toLowerCase();
+              if (SECTION_HEADERS_COL11[lower11]) {
+                activePlat11 = SECTION_HEADERS_COL11[lower11];
+              } else if (activePlat11 && !isStatCell(c11)) {
+                addGameToMap(c11, activePlat11);
               }
+            }
 
-              gamesMap[clean].originalTitles.add(rawText);
-              gamesMap[clean].platforms.add(platformName);
-              totalEntries++;
+            // 5. Columna 15 (P): Multi-plataforma (Indiegala, GOG)
+            const c15 = (cells[15] || '').trim();
+            if (c15) {
+              const lower15 = c15.toLowerCase();
+              if (SECTION_HEADERS_COL15[lower15]) {
+                activePlat15 = SECTION_HEADERS_COL15[lower15];
+              } else if (activePlat15 && !isStatCell(c15)) {
+                addGameToMap(c15, activePlat15);
+              }
             }
           }
         }
@@ -107,7 +210,7 @@ const SBT_ODS = (() => {
     };
   }
 
-  function extractRowCells(rowEl, maxCols = 5) {
+  function extractRowCells(rowEl, maxCols = 20) {
     const cells = [];
     const cellNodes = rowEl.children;
 
@@ -208,48 +311,44 @@ const SBT_ODS = (() => {
     return new TextDecoder('utf-8').decode(combined);
   }
 
-  function normalizeTitle(str) {
-    let text = (str || '')
-      .toLowerCase()
-      .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
-      .replace(/[®™©:’'.,\-!?()[\]]/g, ' ')
-      .replace(/\s*-\s*(standard|deluxe|collector s|digital deluxe|goty|game of the year|definitive|complete|ultimate|enhanced)\s*edition/gi, '')
-      .replace(/\s+/g, ' ')
-      .trim();
-
-    // Diccionario rápido de equivalencias comunes (ej: gta v -> grand theft auto v)
-    const synonyms = {
-      'gta v': 'grand theft auto v',
-      'gta san andreas': 'grand theft auto san andreas',
-      'gta iv': 'grand theft auto iv',
-      'witcher 3': 'the witcher 3 wild hunt',
-      'skyrim': 'the elder scrolls v skyrim'
-    };
-
-    return synonyms[text] || text;
-  }
-
   /**
-   * Búsqueda inteligente por coincidencia exacta o por inclusión parcial
-   * para resolver casos donde el título en Steam difiere ligeramente del ODS.
+   * Búsqueda inteligente y unificación de plataformas:
+   * Recopila TODAS las plataformas de cualquier variante del título encontrada en la biblioteca ODS.
    */
   function findGameInLibrary(gamesMap, rawTitle) {
     const cleanQuery = normalizeTitle(rawTitle);
     if (!cleanQuery) return null;
 
-    // 1. Coincidencia exacta normalizada
+    const matchedPlatforms = new Set();
+    let bestOriginalTitle = '';
+    let found = false;
+
+    // 1. Coincidencia exacta con la clave normalizada
     if (gamesMap[cleanQuery]) {
-      return gamesMap[cleanQuery];
+      gamesMap[cleanQuery].platforms.forEach(p => matchedPlatforms.add(p));
+      bestOriginalTitle = gamesMap[cleanQuery].originalTitle;
+      found = true;
     }
 
-    // 2. Coincidencia parcial robusta (si el ODS dice "GTA V" y Steam "Grand Theft Auto V", o viceversa)
+    // 2. Coincidencias cruzadas (por si en una columna se guardó con subtítulo o variación)
     for (const key in gamesMap) {
-      if (key.length > 3 && (cleanQuery.includes(key) || key.includes(cleanQuery))) {
-        return gamesMap[key];
+      if (key.length >= 4) {
+        const isSubstringMatch = cleanQuery.includes(key) || key.includes(cleanQuery);
+        
+        if (isSubstringMatch) {
+          gamesMap[key].platforms.forEach(p => matchedPlatforms.add(p));
+          if (!bestOriginalTitle) bestOriginalTitle = gamesMap[key].originalTitle;
+          found = true;
+        }
       }
     }
 
-    return null;
+    if (!found) return null;
+
+    return {
+      originalTitle: bestOriginalTitle || rawTitle,
+      platforms: Array.from(matchedPlatforms)
+    };
   }
 
   return {

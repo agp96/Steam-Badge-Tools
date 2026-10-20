@@ -1,5 +1,5 @@
 /**
- * Steam Badge Tools — Store Page Content Script (Fanatical + OneDrive ODS Checker)
+ * Steam Badge Tools — Store Page Content Script (Split View: Library .ODS | Fanatical Deals)
  */
 
 (async function SBT_StoreMain() {
@@ -42,41 +42,40 @@
   renderStoreBox(fanaticalData, odsStatus || { loaded: false, owned: false });
 
   function renderStoreBox(fanatical, ods) {
-    const existing = document.getElementById('sbt-fanatical-box');
+    const existing = document.getElementById('sbt-store-panel');
     if (existing) existing.remove();
 
     const purchaseArea = document.querySelector('#game_area_purchase .game_area_purchase_game_wrapper, #game_area_purchase .game_area_purchase_game, #game_area_purchase');
     if (!purchaseArea) return;
 
-    const banner = el('div', 'sbt-fanatical-box');
-    banner.id = 'sbt-fanatical-box';
+    const banner = el('div', 'sbt-store-panel');
+    banner.id = 'sbt-store-panel';
 
-    // ── IZQUIERDA: Estado Biblioteca .ODS + Botones de sincronización ──
-    const left = el('div', 'sbt-fanatical-left');
-    left.appendChild(el('span', 'sbt-fanatical-badge', 'SBT STORE'));
+    // ── MITAD IZQUIERDA: Biblioteca .ODS ──
+    const leftSide = el('div', 'sbt-store-half sbt-store-ods-side');
 
-    const textGroup = el('div', 'sbt-fanatical-info');
 
-    const odsLine = el('span', 'sbt-fanatical-title');
+    const odsStatusLine = el('div', 'sbt-store-ods-status');
     if (!ods.loaded) {
-      odsLine.textContent = '📚 Biblioteca .ODS no vinculada';
+      odsStatusLine.textContent = '📚 Biblioteca .ODS no vinculada';
+      odsStatusLine.className += ' sbt-status-not-loaded';
     } else if (ods.owned) {
-      odsLine.textContent = `✅ YA LO TIENES EN: ${ods.platforms.join(' · ')}`;
-      odsLine.style.color = '#a4d007';
+      odsStatusLine.textContent = `✅ EN TU COLECCIÓN: ${ods.platforms.join(' · ')}`;
+      odsStatusLine.className += ' sbt-status-owned';
     } else {
-      odsLine.textContent = `❌ No está en tu .ODS (${ods.totalGames} juegos)`;
+      odsStatusLine.textContent = `❌ No está en tu .ODS (${ods.totalGames} juegos)`;
+      odsStatusLine.className += ' sbt-status-not-owned';
     }
-    textGroup.appendChild(odsLine);
+    leftSide.appendChild(odsStatusLine);
 
-    const subRow = el('div', 'sbt-fanatical-sub');
-    subRow.appendChild(el('span', '', fanatical ? 'Oferta en Fanatical · ' : 'Sin oferta en Fanatical · '));
+    // Controles de sincronización del archivo .ODS
+    const odsControls = el('div', 'sbt-store-ods-controls');
 
-    // Botón 1: Enlace de OneDrive
-    const linkOneDriveBtn = el('button', 'sbt-ods-sync-btn', ods.hasUrl ? '🔄 Sync OneDrive' : '🔗 Enlace OneDrive');
+    const linkOneDriveBtn = el('button', 'sbt-ods-action-btn', ods.hasUrl ? '🔄 Sincronizar OneDrive' : '🔗 Vincular OneDrive');
     linkOneDriveBtn.addEventListener('click', async () => {
       const stored = await browser.storage.local.get('sbt_onedrive_url');
       const url = prompt(
-        'Pega el enlace compartido de tu Videojuegos.ods en OneDrive (solo se guarda en tu navegador):',
+        'Pega el enlace compartido de tu Videojuegos.ods en OneDrive (se guarda únicamente en local):',
         stored.sbt_onedrive_url || ''
       );
       if (!url) return;
@@ -91,16 +90,13 @@
         const updatedOds = await browser.runtime.sendMessage({ action: "SBT_CHECK_ODS_GAME", rawTitle });
         renderStoreBox(fanatical, updatedOds);
       } else {
-        alert(`No se pudo descargar directo de ese enlace (${res?.error || 'Error'}). Prueba con el botón "📂 Subir .ODS" desde tu carpeta de OneDrive.`);
-        linkOneDriveBtn.textContent = '🔗 Enlace OneDrive';
+        alert(`No se pudo descargar directamente (${res?.error || 'Error'}). Prueba usando el botón "📂 Subir .ODS".`);
+        linkOneDriveBtn.textContent = '🔗 Vincular OneDrive';
       }
     });
-    subRow.appendChild(linkOneDriveBtn);
+    odsControls.appendChild(linkOneDriveBtn);
 
-    subRow.appendChild(el('span', '', ' · '));
-
-    // Botón 2: Subir archivo .ODS local (enviado como Base64 al background para evitar errores de permisos)
-    const fileBtn = el('button', 'sbt-ods-sync-btn', '📂 Archivo .ODS');
+    const fileBtn = el('button', 'sbt-ods-action-btn', '📂 Subir .ODS');
     const fileInput = document.createElement('input');
     fileInput.type = 'file';
     fileInput.accept = '.ods';
@@ -130,33 +126,52 @@
       reader.readAsDataURL(file);
     });
 
-    subRow.appendChild(fileBtn);
-    subRow.appendChild(fileInput);
-    textGroup.appendChild(subRow);
-    left.appendChild(textGroup);
+    odsControls.appendChild(fileBtn);
+    odsControls.appendChild(fileInput);
+    leftSide.appendChild(odsControls);
 
-    // ── DERECHA: Precio en Fanatical ──
-    const right = el('div', 'sbt-fanatical-right');
+    // Divisor vertical
+    const divider = el('div', 'sbt-store-divider');
+
+    // ── MITAD DERECHA: Fanatical Deals ──
+    const rightSide = el('div', 'sbt-store-half sbt-store-fanatical-side');
+
+    const fanaticalHeader = el('div', 'sbt-store-section-header');
+    const fanaticalBrand = el('span', 'sbt-fanatical-brand-tag', 'FANATICAL');
+    fanaticalHeader.appendChild(fanaticalBrand);
+    rightSide.appendChild(fanaticalHeader);
+
+    const fanaticalContent = el('div', 'sbt-store-fanatical-content');
     if (fanatical) {
-      if (fanatical.isOnSale && fanatical.discountPercent > 0) {
-        right.appendChild(el('span', 'sbt-fanatical-discount', `-${fanatical.discountPercent}%`));
-      }
-      const priceBox = el('div', 'sbt-fanatical-prices');
-      if (fanatical.isOnSale && fanatical.discountPercent > 0) {
-        priceBox.appendChild(el('span', 'sbt-fanatical-retail', fanatical.retailPrice));
-      }
-      priceBox.appendChild(el('span', 'sbt-fanatical-current', fanatical.currentPrice));
-      right.appendChild(priceBox);
+      const dealRow = el('div', 'sbt-fanatical-deal-row');
 
-      const linkBtn = el('a', 'sbt-btn sbt-btn-green sbt-fanatical-btn', 'Fanatical ↗');
+      if (fanatical.isOnSale && fanatical.discountPercent > 0) {
+        dealRow.appendChild(el('span', 'sbt-fanatical-discount', `-${fanatical.discountPercent}%`));
+      }
+
+      const priceGroup = el('div', 'sbt-fanatical-price-group');
+      if (fanatical.isOnSale && fanatical.discountPercent > 0) {
+        priceGroup.appendChild(el('span', 'sbt-fanatical-retail', fanatical.retailPrice));
+      }
+      priceGroup.appendChild(el('span', 'sbt-fanatical-current', fanatical.currentPrice));
+      dealRow.appendChild(priceGroup);
+
+      const linkBtn = el('a', 'sbt-btn sbt-btn-green sbt-fanatical-action-btn', 'Ver en Fanatical ↗');
       linkBtn.href = fanatical.url;
       linkBtn.target = '_blank';
       linkBtn.rel = 'noopener noreferrer';
-      right.appendChild(linkBtn);
-    }
+      dealRow.appendChild(linkBtn);
 
-    banner.appendChild(left);
-    banner.appendChild(right);
+      fanaticalContent.appendChild(dealRow);
+    } else {
+      const noDeal = el('div', 'sbt-fanatical-no-deal', 'Sin oferta activa en Fanatical');
+      fanaticalContent.appendChild(noDeal);
+    }
+    rightSide.appendChild(fanaticalContent);
+
+    banner.appendChild(leftSide);
+    banner.appendChild(divider);
+    banner.appendChild(rightSide);
 
     if (purchaseArea.id === 'game_area_purchase') {
       purchaseArea.insertBefore(banner, purchaseArea.firstChild);

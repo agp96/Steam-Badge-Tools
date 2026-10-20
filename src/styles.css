@@ -884,61 +884,119 @@
    Steam Badge Tools - Fanatical Store Banner
    ========================================================================== */
 
-.sbt-fanatical-box {
+/* ==========================================================================
+   Steam Store: Split Panel (Library .ODS | Fanatical Deals)
+   ========================================================================== */
+
+.sbt-store-panel {
   font-family: var(--sbt-font);
-  background: linear-gradient(135deg, var(--sbt-bg-dark) 0%, #141d29 100%);
+  background: linear-gradient(135deg, var(--sbt-bg-dark) 0%, #151d27 100%);
   border: 1px solid var(--sbt-border);
-  border-left: 4px solid #ff6a00;
   border-radius: var(--sbt-radius);
-  padding: 10px 14px;
-  margin: 0 0 14px 0;
+  margin: 0 0 12px 0;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 12px;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
   color: var(--sbt-text);
+  box-sizing: border-box;
+  overflow: hidden;
+}
+
+.sbt-store-half {
+  flex: 1;
+  padding: 6px 14px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
   box-sizing: border-box;
 }
 
-.sbt-fanatical-left {
-  display: flex;
-  align-items: center;
-  gap: 10px;
+.sbt-store-divider {
+  width: 1px;
+  background: var(--sbt-border);
+  align-self: stretch;
+  opacity: 0.7;
 }
 
-.sbt-fanatical-badge {
+.sbt-store-section-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sbt-store-section-title {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.8px;
+  color: var(--sbt-text-muted);
+  text-transform: uppercase;
+}
+
+.sbt-fanatical-brand-tag {
   background: #ff6a00;
   color: #ffffff;
   font-weight: 800;
-  font-size: 11px;
+  font-size: 10px;
   letter-spacing: 0.6px;
-  padding: 4px 8px;
+  padding: 2px 7px;
   border-radius: 2px;
 }
 
-.sbt-fanatical-info {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-}
-
-.sbt-fanatical-title {
+.sbt-store-ods-status {
   font-size: 13px;
   font-weight: 600;
   color: var(--sbt-text-bright);
 }
 
-.sbt-fanatical-sub {
-  font-size: 11px;
+.sbt-status-owned {
+  color: #a4d007 !important;
+}
+
+.sbt-status-not-owned {
+  color: #c7d5e0;
+}
+
+.sbt-status-not-loaded {
   color: var(--sbt-text-muted);
 }
 
-.sbt-fanatical-right {
+.sbt-store-ods-controls {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
+  margin-top: 2px;
+}
+
+.sbt-ods-action-btn {
+  background: none;
+  border: none;
+  color: var(--sbt-accent);
+  font-size: 11px;
+  font-family: var(--sbt-font);
+  cursor: pointer;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.sbt-ods-action-btn:hover {
+  color: var(--sbt-accent-hover);
+  text-decoration: underline;
+}
+
+.sbt-store-fanatical-content {
+  display: flex;
+  align-items: center;
+  height: 100%;
+}
+
+.sbt-fanatical-deal-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
 }
 
 .sbt-fanatical-discount {
@@ -946,11 +1004,11 @@
   color: #beee11;
   font-size: 14px;
   font-weight: 700;
-  padding: 4px 7px;
+  padding: 3px 6px;
   border-radius: 2px;
 }
 
-.sbt-fanatical-prices {
+.sbt-fanatical-price-group {
   display: flex;
   flex-direction: column;
   align-items: flex-end;
@@ -964,28 +1022,29 @@
 }
 
 .sbt-fanatical-current {
-  font-size: 14px;
+  font-size: 15px;
   font-weight: 700;
   color: var(--sbt-text-bright);
 }
 
-.sbt-fanatical-btn {
+.sbt-fanatical-action-btn {
   text-decoration: none !important;
-  padding: 6px 12px;
-  font-size: 12px;
-}
-
-.sbt-ods-sync-btn {
-  background: none;
-  border: none;
-  color: var(--sbt-accent);
+  padding: 4px 10px;
   font-size: 11px;
-  font-family: var(--sbt-font);
-  cursor: pointer;
-  padding: 0;
-  text-decoration: underline;
 }
 
-.sbt-ods-sync-btn:hover {
-  color: var(--sbt-accent-hover);
+.sbt-fanatical-no-deal {
+  font-size: 12px;
+  color: var(--sbt-text-muted);
+  font-style: italic;
+}
+
+@media (max-width: 700px) {
+  .sbt-store-panel {
+    flex-direction: column;
+  }
+  .sbt-store-divider {
+    height: 1px;
+    width: 100%;
+  }
 }
