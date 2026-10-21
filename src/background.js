@@ -37,6 +37,14 @@ browser.runtime.onMessage.addListener((message) => {
       error: error.message
     }));
   }
+
+  // 1. Añade este bloque dentro de tu browser.runtime.onMessage.addListener((message) => { ... })
+  if (message.action === "SBT_GET_CARDS_AND_BOOSTER") {
+    return handleCardsAndBoosterRequest(message.appId).catch((error) => ({
+      success: false,
+      error: error.message
+    }));
+  }
 });
 
 // ──────────────────────────────────────────────
@@ -267,4 +275,141 @@ async function fetchDealDetails(gameID) {
     isOnSale: savings > 0,
     url: `https://www.cheapshark.com/redirect?dealID=${encodeURIComponent(fanaticalDeal.dealID)}`
   };
+}
+
+// ──────────────────────────────────────────────
+// Lógica de Cromos y Booster Pack (Highest Buy Order en EUR - Definitivo)
+// ──────────────────────────────────────────────
+
+async function handleCardsAndBoosterRequest(appId) {
+  if (!appId) return { success: false };
+
+  const cacheKey = `sbt_market_buyorder_v5_${appId}`;
+  try {
+    if (browser.storage && browser.storage.session) {
+      const cached = await browser.storage.session.get(cacheKey);
+      if (cached[cacheKey] !== undefined) {
+        return { success: true, data: cached[cacheKey] };
+      }
+    }
+  } catch (e) { /* ignore */ }
+
+  const cardsUrl = `https://steamcommunity.com/market/search/render/?query=&start=0&count=1&search_descriptions=0&norender=1&appid=753&category_753_Game%5B%5D=tag_app_${encodeURIComponent(appId)}&category_753_cardborder%5B%5D=tag_cardborder_0&category_753_item_class%5B%5D=tag_item_class_2`;
+  const boosterUrl = `https://steamcommunity.com/market/search/render/?query=&start=0&count=1&search_descriptions=0&norender=1&appid=753&category_753_Game%5B%5D=tag_app_${encodeURIComponent(appId)}&category_753_item_class%5B%5D=tag_item_class_5`;
+
+  const [cardsResp, boosterResp] = await Promise.all([
+    fetch(cardsUrl, { credentials: 'include' }).catch(() => null),
+    fetch(boosterUrl, { credentials: 'include' }).catch(() => null)
+  ]);
+
+  let totalCards = 0;
+  if (cardsResp && cardsResp.ok) {
+    const cardsJson = await cardsResp.json();
+    totalCards = cardsJson.total_count || 0;
+  }
+
+  let boosterPrice = null;
+  let boosterMarketUrl = null;
+
+  if (boosterResp && boosterResp.ok) {
+    const boosterJson = await boosterResp.json();
+    if (boosterJson.results && boosterJson.results.length > 0) {
+      const item = boosterJson.results[0];
+      const marketHashName = item.asset_description?.market_hash_name || item.hash_name || item.name;
+
+      if (marketHashName) {
+        // Codificación estricta compatible con las URLs del Mercado de Steam
+        const encodedHash = encodeURIComponent(marketHashName)
+          .replace(/!/g, '%21')
+          .replace(/'/g, '%27')
+          .replace(/\(/g, '\%28') .replace(/\)/g, '%29')
+          .replace(/\*/g, '%2A');
+
+        boosterMarketUrl = `https://steamcommunity.com/market/listings/753/${encodedHash}`;
+
+        // 1. Obtener el pedido de compra más alto (highest_buy_order) en Euros
+        const buyOrderPrice = await fetchHighestBuyOrder(boosterMarketUrl);
+
+        if (buyOrderPrice) {
+          boosterPrice = buyOrderPrice;
+        } else if (typeof item.sell_price === 'number' && item.sell_price > 0) {
+          // Fallback: si no hay órdenes de compra, convertir sell_price (centavos USD) a EUR
+          const rate = await getUsdToEurRate();
+          const sellEur = ((item.sell_price / 100) * rate).toFixed(2).replace('.', ',');
+          boosterPrice = `${sellEur}€ (venta)`;
+        }
+      }
+    }
+  }
+
+  const data = {
+    hasCards: totalCards > 0 || !!boosterPrice,
+    totalCards,
+    boosterPrice,
+    boosterMarketUrl
+  };
+
+  if (boosterPrice && !boosterPrice.includes('(venta)')) {
+    try {
+      if (browser.storage && browser.storage.session) {
+        await browser.storage.session.set({ [cacheKey]: data });
+      }
+    } catch (e) { /* ignore */ }
+  }
+
+  return { success: true, data };
+}
+
+/**
+ * Descarga el listado del Booster Pack, extrae item_nameid con múltiples regex
+ * y consulta itemordershistogram con currency=3 (Euros).
+ */
+async function fetchHighestBuyOrder(listingUrl) {
+  try {
+    // Primer intento con sesión, segundo sin sesión por si acaso
+    let pageResp = await fetch(listingUrl, { credentials: 'include' }).catch(() => null);
+    if (!pageResp || !pageResp.ok) {
+      pageResp = await fetch(listingUrl, { credentials: 'omit' }).catch(() => null);
+    }
+    if (!pageResp || !pageResp.ok) return null;
+
+    const html = await pageResp.text();
+
+    // 3 formas distintas en las que Steam incrusta el item_nameid en el HTML del listado
+    const match =
+      html.match(/Market_LoadOrderSpread\(\s*(\d+)\s*\)/) ||
+      html.match(/ItemActivityTicker\.Start\(\s*(\d+)\s*\)/) ||
+      html.match(/item_nameid["']?\s*:\s*["']?(\d+)/i);
+
+    if (!match || !match[1]) {
+      console.warn('[SBT] No se encontró item_nameid en:', listingUrl);
+      return null;
+    }
+
+    const itemNameId = match[1];
+    // currency=3 fuerza siempre a Steam a responder en Euros (céntimos de Euro)
+    const histogramUrl = `https://steamcommunity.com/market/itemordershistogram?country=ES&language=spanish&currency=3&item_nameid=${itemNameId}&two_factor=0`;
+
+    const histResp = await fetch(histogramUrl, { credentials: 'omit' });
+    if (!histResp.ok) return null;
+
+    const histJson = await histResp.json();
+
+    // Prioridad 1: El valor numérico directo highest_buy_order (en céntimos de Euro, ej: "14" -> "0,14€")
+    if (histJson && histJson.highest_buy_order) {
+      const cents = parseInt(histJson.highest_buy_order, 10);
+      if (!isNaN(cents) && cents > 0) {
+        return `${(cents / 100).toFixed(2).replace('.', ',')}€`;
+      }
+    }
+
+    // Prioridad 2: Extraer del texto buy_order_summary si existiera
+    if (histJson && histJson.buy_order_summary) {
+      const priceMatch = histJson.buy_order_summary.match(/(\d+[.,]\d+)\s*€/);
+      if (priceMatch) return `${priceMatch[1].replace('.', ',')}€`;
+    }
+  } catch (err) {
+    console.warn('[SBT] Error obteniendo highest_buy_order:', err);
+  }
+  return null;
 }

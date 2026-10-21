@@ -881,11 +881,7 @@
 }
 
 /* ==========================================================================
-   Steam Badge Tools - Fanatical Store Banner
-   ========================================================================== */
-
-/* ==========================================================================
-   Steam Store: Split Panel (Library .ODS | Fanatical Deals)
+   Steam Store: Compact 3-Column Panel (Library .ODS | Cards | Fanatical)
    ========================================================================== */
 
 .sbt-store-panel {
@@ -893,7 +889,7 @@
   background: linear-gradient(135deg, var(--sbt-bg-dark) 0%, #151d27 100%);
   border: 1px solid var(--sbt-border);
   border-radius: var(--sbt-radius);
-  margin: 0 0 12px 0;
+  margin: 0 0 10px 0;
   display: flex;
   align-items: center;
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
@@ -904,12 +900,27 @@
 
 .sbt-store-half {
   flex: 1;
-  padding: 6px 14px;
+  padding: 5px 10px;
   display: flex;
   flex-direction: column;
   justify-content: center;
-  gap: 2px;
+  gap: 1px;
   box-sizing: border-box;
+  min-width: 0;
+}
+
+.sbt-store-half-row {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.sbt-fanatical-inline-left {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
 }
 
 .sbt-store-divider {
@@ -919,34 +930,25 @@
   opacity: 0.7;
 }
 
-.sbt-store-section-header {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.sbt-store-section-title {
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.8px;
-  color: var(--sbt-text-muted);
-  text-transform: uppercase;
-}
-
 .sbt-fanatical-brand-tag {
   background: #ff6a00;
   color: #ffffff;
   font-weight: 800;
   font-size: 10px;
-  letter-spacing: 0.6px;
-  padding: 2px 7px;
+  letter-spacing: 0.5px;
+  padding: 2px 6px;
   border-radius: 2px;
+  flex-shrink: 0;
 }
 
 .sbt-store-ods-status {
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 600;
   color: var(--sbt-text-bright);
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .sbt-status-owned {
@@ -964,8 +966,8 @@
 .sbt-store-ods-controls {
   display: flex;
   align-items: center;
-  gap: 12px;
-  margin-top: 2px;
+  gap: 10px;
+  line-height: 1.2;
 }
 
 .sbt-ods-action-btn {
@@ -978,7 +980,7 @@
   padding: 0;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 3px;
 }
 
 .sbt-ods-action-btn:hover {
@@ -986,25 +988,12 @@
   text-decoration: underline;
 }
 
-.sbt-store-fanatical-content {
-  display: flex;
-  align-items: center;
-  height: 100%;
-}
-
-.sbt-fanatical-deal-row {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-
 .sbt-fanatical-discount {
   background: #4c6b22;
   color: #beee11;
-  font-size: 14px;
+  font-size: 12px;
   font-weight: 700;
-  padding: 3px 6px;
+  padding: 2px 5px;
   border-radius: 2px;
 }
 
@@ -1012,31 +1001,58 @@
   display: flex;
   flex-direction: column;
   align-items: flex-end;
-  line-height: 1.15;
+  line-height: 1.05;
 }
 
 .sbt-fanatical-retail {
-  font-size: 10px;
+  font-size: 9px;
   color: var(--sbt-text-muted);
   text-decoration: line-through;
 }
 
 .sbt-fanatical-current {
-  font-size: 15px;
+  font-size: 13px;
   font-weight: 700;
   color: var(--sbt-text-bright);
 }
 
 .sbt-fanatical-action-btn {
   text-decoration: none !important;
-  padding: 4px 10px;
+  padding: 3px 8px;
   font-size: 11px;
+  flex-shrink: 0;
 }
 
 .sbt-fanatical-no-deal {
-  font-size: 12px;
+  font-size: 11px;
   color: var(--sbt-text-muted);
   font-style: italic;
+}
+
+.sbt-store-cards-info {
+  font-size: 11px;
+  line-height: 1.2;
+  color: var(--sbt-text);
+}
+
+.sbt-cards-yes {
+  color: var(--sbt-accent);
+  font-weight: 600;
+}
+
+.sbt-cards-no,
+.sbt-cards-muted {
+  color: var(--sbt-text-muted);
+}
+
+.sbt-booster-price-link {
+  color: #a4d007;
+  font-weight: 700;
+  text-decoration: underline;
+}
+
+.sbt-booster-price-link:hover {
+  color: #beee11;
 }
 
 @media (max-width: 700px) {
