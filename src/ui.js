@@ -57,6 +57,9 @@ const SBT_UI = (() => {
     body.appendChild(buildStatsRow(data));
     body.appendChild(buildLevelCalc(data));
     body.appendChild(buildCraftRow(data, callbacks));
+    if (typeof SBT_ASF !== 'undefined') {
+      body.appendChild(SBT_ASF.buildAsfRow(data.allBadges || []));
+    }
     panel.appendChild(body);
 
     // Insert right above .profile_xp_block, matching its size

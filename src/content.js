@@ -84,6 +84,7 @@
   const craftedBadges = badges.filter(b => b.badgeLevel > 0);
 
   // Update data and re-render
+  data.allBadges = badges;
   data.totalBadges = badges.length;
   data.totalGames = uniqueAppIds.size;
   data.totalCraftedBadges = craftedBadges.length;

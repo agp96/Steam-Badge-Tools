@@ -45,6 +45,27 @@ browser.runtime.onMessage.addListener((message) => {
       error: error.message
     }));
   }
+
+  if (message.action === "SBT_ASF_TEST_AND_STATUS") {
+    return handleAsfRequest("/Api/Bot/ASF", "GET").catch((error) => ({
+      success: false,
+      error: error.message
+    }));
+  }
+
+  if (message.action === "SBT_ASF_COMMAND") {
+    return handleAsfCommand(message.command).catch((error) => ({
+      success: false,
+      error: error.message
+    }));
+  }
+
+  if (message.action === "SBT_STM_SCAN_BOTS_FOR_APP") {
+    return handleScanStmBotsForApp(message.appId, message.maxBots).catch((error) => ({
+      success: false,
+      error: error.message
+    }));
+  }
 });
 
 // ──────────────────────────────────────────────
@@ -412,4 +433,143 @@ async function fetchHighestBuyOrder(listingUrl) {
     console.warn('[SBT] Error obteniendo highest_buy_order:', err);
   }
   return null;
+}
+
+// ──────────────────────────────────────────────
+// Lógica de Conexión con ArchiSteamFarm (IPC Local) y Buscador STM
+// ──────────────────────────────────────────────
+
+async function getAsfConfig() {
+  const stored = await browser.storage.local.get("sbt_asf_config");
+  return stored.sbt_asf_config || {
+    ipcUrl: "",      // Ej: http://127.0.0.1:1242
+    ipcPassword: "", // Opcional
+    botName: "ASF"
+  };
+}
+
+async function handleAsfRequest(endpoint, method = "GET", bodyObj = null) {
+  const cfg = await getAsfConfig();
+  if (!cfg.ipcUrl) {
+    throw new Error("ASF no está configurado. Pulsa en ⚙️ ASF para conectar.");
+  }
+
+  const baseUrl = cfg.ipcUrl.replace(/\/+$/, "");
+  const headers = { "Accept": "application/json", "Content-Type": "application/json" };
+  if (cfg.ipcPassword) {
+    headers["Authentication"] = cfg.ipcPassword;
+  }
+
+  const options = { method, headers };
+  if (bodyObj) options.body = JSON.stringify(bodyObj);
+
+  const resp = await fetch(`${baseUrl}${endpoint}`, options);
+  if (!resp.ok) {
+    throw new Error(`HTTP ${resp.status} al conectar con ASF IPC`);
+  }
+
+  const json = await resp.json();
+  return { success: json.Success !== false, data: json.Result, message: json.Message };
+}
+
+async function handleAsfCommand(commandText) {
+  return await handleAsfRequest("/Api/Command", "POST", { Command: commandText });
+}
+
+/**
+ * Obtiene la lista oficial de bots de ASF STM y busca cuáles tienen cromos del AppID indicado.
+ * Guarda en caché los inventarios ya leídos para que las búsquedas posteriores sean instantáneas.
+ */
+async function handleScanStmBotsForApp(targetAppId, maxBotsToScan = 10) {
+  if (!targetAppId) throw new Error("Selecciona un juego (AppID)");
+
+  // 1. Obtener lista oficial de bots de ASF STM (cacheada en sesión)
+  let botsList = [];
+  const cachedBots = await browser.storage.session.get("sbt_asf_stm_bots");
+  if (cachedBots.sbt_asf_stm_bots) {
+    botsList = cachedBots.sbt_asf_stm_bots;
+  } else {
+    const resp = await fetch("https://asf.justarchi.net/Api/Listing/Bots");
+    if (!resp.ok) throw new Error("No se pudo obtener la lista de bots de ASF STM");
+    const json = await resp.json();
+    // Filtrar bots activos que aceptan intercambios de cromos normales (1:1)
+    botsList = (json.Result || []).filter(b => b.MatchableTypes && b.MatchableTypes.includes(2));
+    await browser.storage.session.set({ sbt_asf_stm_bots: botsList });
+  }
+
+  // 2. Leer índice local de inventarios de bots ya escaneados
+  const storedIndex = await browser.storage.local.get("sbt_bot_cards_index");
+  const botIndex = storedIndex.sbt_bot_cards_index || { scannedBots: {}, byAppId: {} };
+
+  const matches = [...(botIndex.byAppId[targetAppId] || [])];
+  let newlyScanned = 0;
+
+  for (const bot of botsList) {
+    const steamId = bot.SteamID;
+    if (!steamId || botIndex.scannedBots[steamId]) continue;
+    if (newlyScanned >= maxBotsToScan) break;
+
+    newlyScanned++;
+    try {
+      const invUrl = `https://steamcommunity.com/inventory/${steamId}/753/6?l=spanish&count=2000`;
+      const invResp = await fetch(invUrl, { credentials: "include" });
+
+      if (invResp.status === 429) {
+        // Límite de peticiones de Steam alcanzado temporalmente: paramos y devolvemos lo encontrado
+        break;
+      }
+
+      if (invResp.ok) {
+        const invData = await invResp.json();
+        const descriptions = invData.descriptions || [];
+
+        // Agrupar cromos de este bot por AppID (market_fee_app)
+        const cardsByApp = {};
+        for (const desc of descriptions) {
+          const appId = desc.market_fee_app;
+          if (!appId) continue;
+          const isNormalCard = (desc.tags || []).some(t => t.internal_name === "item_class_2") &&
+                               (desc.tags || []).some(t => t.internal_name === "cardborder_0");
+          if (!isNormalCard) continue;
+
+          if (!cardsByApp[appId]) cardsByApp[appId] = [];
+          if (!cardsByApp[appId].includes(desc.name)) {
+            cardsByApp[appId].push(desc.name);
+          }
+        }
+
+        // Guardar todos los juegos encontrados de este bot en el índice local
+        const partnerId = (BigInt(steamId) - BigInt("76561197960265728")).toString();
+        const tradeUrl = `https://steamcommunity.com/tradeoffer/new/?partner=${partnerId}&token=${encodeURIComponent(bot.TradeOfferToken || "")}`;
+
+        for (const [app, cardNames] of Object.entries(cardsByApp)) {
+          if (!botIndex.byAppId[app]) botIndex.byAppId[app] = [];
+          const entry = {
+            botName: bot.Nickname || steamId,
+            steamId,
+            tradeUrl,
+            cards: cardNames
+          };
+          botIndex.byAppId[app].push(entry);
+          if (String(app) === String(targetAppId)) {
+            matches.push(entry);
+          }
+        }
+
+        botIndex.scannedBots[steamId] = Date.now();
+      }
+    } catch (e) { /* continuar con el siguiente bot */ }
+
+    // Pequeña pausa de 2.5s entre bots para respetar el rate limit de Steam
+    await new Promise(r => setTimeout(r, 2500));
+  }
+
+  await browser.storage.local.set({ sbt_bot_cards_index: botIndex });
+
+  return {
+    success: true,
+    matches,
+    totalScannedBots: Object.keys(botIndex.scannedBots).length,
+    totalAvailableBots: botsList.length
+  };
 }

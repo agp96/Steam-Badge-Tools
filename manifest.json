@@ -26,7 +26,10 @@
     "https://*.1drv.ms/*",
     "https://1drv.ms/*",
     "https://*.sharepoint.com/*",
-    "https://api.onedrive.com/*"
+    "https://api.onedrive.com/*",
+    "http://127.0.0.1/*",
+    "http://localhost/*",
+    "https://asf.justarchi.net/*"
   ],
   "background": {
     "scripts": [
@@ -45,6 +48,7 @@
         "src/parser.js",
         "src/booster.js",
         "src/crafter.js",
+        "src/asf_stm.js",
         "src/ui.js",
         "src/content.js"
       ],

@@ -1064,3 +1064,8 @@
     width: 100%;
   }
 }
+
+.sbt-asf-select {
+  width: 260px !important;
+  cursor: pointer;
+}
