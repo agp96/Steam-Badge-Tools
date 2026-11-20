@@ -94,10 +94,10 @@
 /* ── Body ── */
 .sbt-body {
   padding: 10px 12px;
-  max-height: 800px;
+  max-height: none;
   opacity: 1;
   transition: max-height 0.3s ease, padding 0.2s ease, opacity 0.2s ease;
-  overflow: hidden;
+  overflow: visible;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -300,7 +300,9 @@
   align-items: center;
   gap: 4px;
   padding: 5px 14px;
-  border: none;
+  background: rgba(0, 0, 0, 0.3);
+  color: var(--sbt-text-bright);
+  border: 1px solid var(--sbt-border);
   border-radius: var(--sbt-radius);
   font-size: 12px;
   font-weight: 600;
@@ -384,7 +386,7 @@
 .sbt-log-ok { color: var(--sbt-green); padding: 1px 0; }
 .sbt-log-fail { color: var(--sbt-red); padding: 1px 0; }
 
-/* ── Modal ── */
+/* ── Modal (Badges / ASF Config) ── */
 .sbt-modal-overlay {
   position: fixed;
   inset: 0;
@@ -491,20 +493,6 @@
   gap: 8px;
 }
 
-/* Common SBT buttons */
-.sbt-btn {
-  font-family: var(--sbt-font);
-  font-size: 12px;
-  padding: 5px 10px;
-  background: rgba(0, 0, 0, 0.3);
-  color: var(--sbt-text-bright);
-  border: 1px solid var(--sbt-border);
-  border-radius: var(--sbt-radius);
-  cursor: pointer;
-  transition: all 0.15s ease;
-  user-select: none;
-}
-
 .sbt-btn:hover:not(:disabled) {
   background: rgba(255, 255, 255, 0.1);
   border-color: var(--sbt-accent);
@@ -593,20 +581,6 @@
    Steam Badge Tools - Mass Selling Modal
    ========================================================================== */
 
-.sbt-modal-overlay {
-  position: fixed;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  background: rgba(0, 0, 0, 0.75);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: 10000;
-  backdrop-filter: blur(2px);
-}
-
 .sbt-sell-modal {
   background: var(--sbt-bg-dark);
   border: 1px solid var(--sbt-border);
@@ -620,6 +594,7 @@
   color: var(--sbt-text);
   overflow: hidden;
   animation: sbtFadeIn 0.15s ease-out;
+  padding: 0;
 }
 
 @keyframes sbtFadeIn {
@@ -634,12 +609,6 @@
   padding: 12px 16px;
   background: rgba(0, 0, 0, 0.35);
   border-bottom: 1px solid var(--sbt-border);
-}
-
-.sbt-modal-title {
-  font-size: 15px;
-  font-weight: 600;
-  color: var(--sbt-text-bright);
 }
 
 .sbt-modal-close {
@@ -834,12 +803,6 @@
   color: #a4d007;
   font-weight: 700;
   font-size: 13px;
-}
-
-.sbt-modal-actions {
-  display: flex;
-  align-items: center;
-  gap: 10px;
 }
 
 

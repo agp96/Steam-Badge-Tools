@@ -45,7 +45,7 @@
 
   function getCleanPageData() {
     const inv = window.g_ActiveInventory;
-    const wallet = window.g_rgWalletInfo || {};
+    const wallet = (typeof window.g_rgWalletInfo !== 'undefined' && window.g_rgWalletInfo) ? window.g_rgWalletInfo : {};
     const itemMap = new Map();
 
     const invAppId = String(inv && inv.m_appid ? inv.m_appid : '');
@@ -105,7 +105,8 @@
         appid: invAppId,
         contextid: invContextId,
         steamid: String(inv.m_steamid || ''),
-        totalItems: cleanItems.length
+        totalItems: cleanItems.length,
+        fullyLoaded: !!inv.m_bFullyLoaded
       } : null,
       items: cleanItems
     };
@@ -125,6 +126,4 @@
       }));
     }
   });
-
-  console.log('[SBT] Inventory Bridge initialized in MAIN world.');
 })();

@@ -9,6 +9,57 @@
 const SBT_Fees = (() => {
   'use strict';
 
+  /**
+   * Maps Steam wallet_currency integer codes to their display symbols.
+   * @param {number} walletCurrency
+   * @returns {string}
+   */
+  function getCurrencySymbol(walletCurrency) {
+    // Official Steam ECurrencyCode enum
+    const map = {
+      1: '$',        // USD
+      2: '\u00A3',   // GBP £
+      3: '\u20AC',   // EUR €
+      4: 'CHF',      // CHF
+      5: '\u20BD',   // RUB ₽
+      6: 'z\u0142',  // PLN zł
+      7: 'R$',       // BRL
+      8: '\u00A5',   // JPY ¥
+      9: 'kr',       // NOK
+      10: 'Rp',      // IDR
+      11: 'RM',      // MYR
+      12: '\u20B1',  // PHP ₱
+      13: 'S$',      // SGD
+      14: '\u0E3F',  // THB ฿
+      15: '\u20AB',  // VND ₫
+      16: '\u20A9',  // KRW ₩
+      17: 'TL',      // TRY
+      18: '\u20B4',  // UAH ₴
+      19: 'Mex$',    // MXN
+      20: 'CDN$',    // CAD
+      21: 'A$',      // AUD
+      22: 'NZ$',     // NZD
+      23: 'CN\u00A5',// CNY
+      24: '\u20B9',  // INR ₹
+      25: 'CLP$',    // CLP
+      26: 'PEN',     // PEN
+      27: 'COP$',    // COP
+      28: 'ZAR',     // ZAR
+      29: 'HK$',     // HKD
+      30: 'NT$',     // TWD
+      31: 'SAR',     // SAR
+      32: 'AED',     // AED
+      34: 'ARS$',    // ARS
+      35: '\u20AA',  // ILS ₪
+      37: 'KZT',     // KZT
+      38: 'KD',      // KWD
+      39: 'QR',      // QAR
+      40: '\u20A1',  // CRC ₡
+      41: 'UYU$'     // UYU
+    };
+    return map[walletCurrency] || '\u20AC'; // Default to € if unknown
+  }
+
   const DEFAULT_CURRENCY_SYMBOL = '\u20AC'; // Euro symbol €
 
   /**
@@ -110,14 +161,16 @@ const SBT_Fees = (() => {
    */
   function calculateFeeFromBuyerPrice(buyerPriceCents, publisherFeeRate = null, walletInfo = {}) {
     const safeBuyerPrice = Math.max(0, Math.round(Number(buyerPriceCents) || 0));
-    if (safeBuyerPrice <= 2) {
-      return {
-        receivedAmount: safeBuyerPrice > 0 ? 1 : 0,
-        steamFee: safeBuyerPrice >= 2 ? 1 : 0,
-        publisherFee: safeBuyerPrice >= 3 ? 1 : 0,
-        fees: safeBuyerPrice > 1 ? safeBuyerPrice - 1 : 0,
-        buyerPays: safeBuyerPrice
-      };
+
+    // Edge cases for very low prices
+    if (safeBuyerPrice === 0) {
+      return { receivedAmount: 0, steamFee: 0, publisherFee: 0, fees: 0, buyerPays: 0 };
+    }
+    if (safeBuyerPrice === 1) {
+      return { receivedAmount: 1, steamFee: 0, publisherFee: 0, fees: 0, buyerPays: 1 };
+    }
+    if (safeBuyerPrice === 2) {
+      return { receivedAmount: 1, steamFee: 1, publisherFee: 0, fees: 1, buyerPays: 2 };
     }
 
     const steamRate = Number(walletInfo.wallet_fee_percent ?? 0.05);
@@ -161,6 +214,7 @@ const SBT_Fees = (() => {
 
   return {
     DEFAULT_CURRENCY_SYMBOL,
+    getCurrencySymbol,
     parseSteamPriceToCents,
     formatCentsToCurrency,
     calculateAmountToSendForDesiredReceivedAmount,

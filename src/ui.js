@@ -3,6 +3,7 @@
  * 
  * Compact panel above the badges list. No per-badge-row modifications.
  * Dropdowns are inline (not absolute) to stay within the panel bounds.
+ * Supports in-place updates to preserve user input state.
  */
 
 const SBT_UI = (() => {
@@ -10,6 +11,8 @@ const SBT_UI = (() => {
 
   let _panelEl = null;
   let _modalOverlay = null;
+  let _currentData = null;
+  let _currentCallbacks = null;
 
   function el(tag, cls, text) {
     const e = document.createElement(tag);
@@ -25,6 +28,9 @@ const SBT_UI = (() => {
   function renderPanel(data, callbacks) {
     if (_panelEl) _panelEl.remove();
 
+    _currentData = data;
+    _currentCallbacks = callbacks;
+
     const panel = el('div', 'sbt-panel');
     panel.id = 'sbt-main-panel';
 
@@ -34,18 +40,18 @@ const SBT_UI = (() => {
     headerLeft.appendChild(el('span', 'sbt-header-title', 'Steam Badge Tools'));
     if (data.totalGames > 0) {
       headerLeft.appendChild(el('span', 'sbt-header-sep', '|'));
-      headerLeft.appendChild(el('span', 'sbt-header-stat', `${data.totalGames} games`));
+      headerLeft.appendChild(el('span', 'sbt-header-stat', data.totalGames + ' games'));
     }
     if (data.totalCraftedBadges > 0) {
       headerLeft.appendChild(el('span', 'sbt-header-sep', '|'));
-      headerLeft.appendChild(el('span', 'sbt-header-stat', `${data.totalCraftedBadges} crafted`));
+      headerLeft.appendChild(el('span', 'sbt-header-stat', data.totalCraftedBadges + ' crafted'));
     }
     if (data.readyToCraft > 0) {
       headerLeft.appendChild(el('span', 'sbt-header-sep', '|'));
-      headerLeft.appendChild(el('span', 'sbt-header-badge', `${data.readyToCraft} ready`));
+      headerLeft.appendChild(el('span', 'sbt-header-badge', data.readyToCraft + ' ready'));
     }
     header.appendChild(headerLeft);
-    header.appendChild(el('span', 'sbt-collapse-icon', '▼'));
+    header.appendChild(el('span', 'sbt-collapse-icon', '\u25BC'));
     header.addEventListener('click', () => {
       panel.classList.toggle('sbt-collapsed');
       savePanelState(panel.classList.contains('sbt-collapsed'));
@@ -62,18 +68,86 @@ const SBT_UI = (() => {
     }
     panel.appendChild(body);
 
-    // Insert right above .profile_xp_block, matching its size
+    // Insert right above .profile_xp_block
     const xpBlock = document.querySelector('.profile_xp_block');
     if (xpBlock) {
       xpBlock.parentNode.insertBefore(panel, xpBlock);
     } else {
-      // Fallback: try badges_sheet or any content wrapper
       const fallback = document.querySelector('.badges_sheet, .profile_customization_area, .maincontent');
       if (fallback) fallback.insertBefore(panel, fallback.firstChild);
     }
 
     _panelEl = panel;
     restorePanelState(panel);
+  }
+
+  /**
+   * Updates the panel in-place without destroying it.
+   * Preserves user input (target level input), dropdown states, and collapse state.
+   * Falls back to full renderPanel if panel doesn't exist.
+   */
+  function updatePanel(data, callbacks) {
+    _currentData = data;
+    _currentCallbacks = callbacks;
+
+    if (!_panelEl || !_panelEl.parentNode) {
+      renderPanel(data, callbacks);
+      return;
+    }
+
+    // Update header stats
+    const headerLeft = _panelEl.querySelector('.sbt-header-left');
+    if (headerLeft) {
+      // Clear all after the title
+      while (headerLeft.children.length > 1) {
+        headerLeft.removeChild(headerLeft.lastChild);
+      }
+      if (data.totalGames > 0) {
+        headerLeft.appendChild(el('span', 'sbt-header-sep', '|'));
+        headerLeft.appendChild(el('span', 'sbt-header-stat', data.totalGames + ' games'));
+      }
+      if (data.totalCraftedBadges > 0) {
+        headerLeft.appendChild(el('span', 'sbt-header-sep', '|'));
+        headerLeft.appendChild(el('span', 'sbt-header-stat', data.totalCraftedBadges + ' crafted'));
+      }
+      if (data.readyToCraft > 0) {
+        headerLeft.appendChild(el('span', 'sbt-header-sep', '|'));
+        headerLeft.appendChild(el('span', 'sbt-header-badge', data.readyToCraft + ' ready'));
+      }
+    }
+
+    // Update stats row — rebuild the stats container but preserve the body
+    const body = _panelEl.querySelector('.sbt-body');
+    if (body) {
+      // Save target level input value
+      const goalInput = _panelEl.querySelector('#sbt-level-goal-input');
+      const savedGoalValue = goalInput ? goalInput.value : '';
+
+      // Rebuild stats container (first child of body)
+      const oldStats = body.querySelector('.sbt-stats-container');
+      const newStats = buildStatsRow(data);
+      if (oldStats) {
+        body.replaceChild(newStats, oldStats);
+      }
+
+      // Restore target level input value
+      const newGoalInput = _panelEl.querySelector('#sbt-level-goal-input');
+      if (newGoalInput && savedGoalValue) {
+        newGoalInput.value = savedGoalValue;
+      }
+
+      // Update craft button count
+      const craftBtn = _panelEl.querySelector('#sbt-craft-all-btn');
+      if (craftBtn) {
+        craftBtn.textContent = '\u2692\uFE0F Craft All (' + data.readyToCraft + ')';
+        craftBtn.disabled = data.readyToCraft === 0;
+      }
+
+      // Update ASF game selector if badges were loaded
+      if (typeof SBT_ASF !== 'undefined' && SBT_ASF.updateGames && data.allBadges && data.allBadges.length > 0) {
+        SBT_ASF.updateGames(data.allBadges);
+      }
+    }
   }
 
   // ──────────────────────────────────────────────
@@ -83,38 +157,35 @@ const SBT_UI = (() => {
   function buildStatsRow(data) {
     const container = el('div', 'sbt-stats-container');
 
-    // Top line: key stats inline
     const row = el('div', 'sbt-stats-row');
 
-    // XP: total XP value + level after craft
+    // XP stat
     const xpStat = el('div', 'sbt-stat');
-    xpStat.appendChild(el('span', 'sbt-stat-val', `${data.totalXP.toLocaleString()}`));
-    xpStat.appendChild(el('span', 'sbt-stat-key', ` XP (Level ${data.currentLevel})`));
+    xpStat.appendChild(el('span', 'sbt-stat-val', '' + data.totalXP.toLocaleString()));
+    xpStat.appendChild(el('span', 'sbt-stat-key', ' XP (Level ' + data.currentLevel + ')'));
     if (data.readyToCraft > 0 && data.levelsGained > 0) {
-      xpStat.appendChild(el('span', 'sbt-stat-arrow', ` → Lvl ${data.levelAfterCraft}`));
-      xpStat.appendChild(el('span', 'sbt-stat-gain', ` (+${data.levelsGained})`));
+      xpStat.appendChild(el('span', 'sbt-stat-arrow', ' \u2192 Lvl ' + data.levelAfterCraft));
+      xpStat.appendChild(el('span', 'sbt-stat-gain', ' (+' + data.levelsGained + ')'));
     }
     row.appendChild(xpStat);
 
     addDot(row);
 
-    // Badges ready (with inline expandable)
+    // Badges ready
     const readyStat = el('div', 'sbt-stat');
-    const badgeCountText = data.loadingBadges ? '…' : `${data.readyToCraft}`;
+    const badgeCountText = data.loadingBadges ? '\u2026' : '' + data.readyToCraft;
     readyStat.appendChild(el('span', 'sbt-stat-val', badgeCountText));
-    readyStat.appendChild(el('span', 'sbt-stat-key', data.loadingBadges ? ' loading pages…' : ' badges ready'));
+    readyStat.appendChild(el('span', 'sbt-stat-key', data.loadingBadges ? ' loading pages\u2026' : ' badges ready'));
     if (data.readyToCraftList.length > 0) {
-      const toggle = el('button', 'sbt-inline-toggle', '▾');
+      const toggle = el('button', 'sbt-inline-toggle', '\u25BE');
       readyStat.appendChild(toggle);
       const dropdown = buildInlineDropdown(data.readyToCraftList);
-      // Dropdown goes below the stats row, not inside the stat
-      container.appendChild(row); // append row first
+      container.appendChild(row);
       toggle.addEventListener('click', (e) => {
         e.stopPropagation();
         const open = dropdown.classList.toggle('sbt-open');
-        toggle.textContent = open ? '▴' : '▾';
+        toggle.textContent = open ? '\u25B4' : '\u25BE';
       });
-      // We'll add the dropdown after assembling the row
       readyStat._dropdown = dropdown;
     }
     row.appendChild(readyStat);
@@ -123,18 +194,18 @@ const SBT_UI = (() => {
 
     // Booster eligible
     const boosterStat = el('div', 'sbt-stat');
-    const boosterCount = data.boosterEligible !== null ? data.boosterEligible : '…';
-    boosterStat.appendChild(el('span', 'sbt-stat-val', `${boosterCount}`));
+    const boosterCount = data.boosterEligible !== null ? data.boosterEligible : '\u2026';
+    boosterStat.appendChild(el('span', 'sbt-stat-val', '' + boosterCount));
     boosterStat.appendChild(el('span', 'sbt-stat-key', ' booster eligible'));
-    boosterStat.appendChild(el('span', 'sbt-stat-tag', `+${data.dropBonus.bonusPercent}% drop rate`));
+    boosterStat.appendChild(el('span', 'sbt-stat-tag', '+' + data.dropBonus.bonusPercent + '% drop rate'));
     if (data.boosterEligibleList.length > 0) {
-      const toggle = el('button', 'sbt-inline-toggle', '▾');
+      const toggle = el('button', 'sbt-inline-toggle', '\u25BE');
       boosterStat.appendChild(toggle);
       const dropdown = buildInlineDropdown(data.boosterEligibleList);
       toggle.addEventListener('click', (e) => {
         e.stopPropagation();
         const open = dropdown.classList.toggle('sbt-open');
-        toggle.textContent = open ? '▴' : '▾';
+        toggle.textContent = open ? '\u25B4' : '\u25BE';
       });
       boosterStat._dropdown = dropdown;
     }
@@ -146,18 +217,17 @@ const SBT_UI = (() => {
       const xpRow = el('div', 'sbt-xp-row');
       const bar = el('div', 'sbt-xp-mini');
       const fill = el('div', 'sbt-xp-mini-fill');
-      fill.style.width = `${Math.min(progress.progress * 100, 100)}%`;
+      fill.style.width = Math.min(progress.progress * 100, 100) + '%';
       bar.appendChild(fill);
       xpRow.appendChild(bar);
       xpRow.appendChild(el('span', 'sbt-xp-mini-label',
-        `${progress.currentXP} / ${progress.neededXP} XP to next level`));
+        progress.currentXP + ' / ' + progress.neededXP + ' XP to next level'));
       row.appendChild(xpRow);
     }
 
-    // Assemble: row first, then any dropdowns below it
+    // Assemble
     if (!container.contains(row)) container.appendChild(row);
 
-    // Add dropdowns BELOW the stats row (in normal flow, inside the panel)
     if (readyStat._dropdown) container.appendChild(readyStat._dropdown);
     if (boosterStat._dropdown) container.appendChild(boosterStat._dropdown);
 
@@ -165,20 +235,15 @@ const SBT_UI = (() => {
   }
 
   function addDot(parent) {
-    parent.appendChild(el('span', 'sbt-dot', '·'));
+    parent.appendChild(el('span', 'sbt-dot', '\u00B7'));
   }
 
   /**
    * Builds an inline dropdown list with sort controls.
-   * Items can be:
-   *   - strings (plain text, no sorting)
-   *   - { gameName, badgeCount, badgeLevel, nextLevel, cardsCollected, cardsTotal } (badge-ready)
-   *   - { gameName, badgeLevel, cardsCollected, cardsTotal } (booster-eligible)
    */
   function buildInlineDropdown(items) {
     const container = el('div', 'sbt-dropdown');
 
-    // Sortable if items are objects (not plain strings)
     const isSortable = items.length > 0 && typeof items[0] !== 'string';
     const isBadgeReady = isSortable && !!items[0].badgeCount;
 
@@ -187,7 +252,7 @@ const SBT_UI = (() => {
       let currentSort = 'name';
       let ascending = true;
 
-      const btnName = el('button', 'sbt-sort-btn sbt-sort-active', 'Name ↑');
+      const btnName = el('button', 'sbt-sort-btn sbt-sort-active', 'Name \u2191');
       const btnLevel = el('button', 'sbt-sort-btn', 'Level');
       const btnCards = isBadgeReady ? null : el('button', 'sbt-sort-btn', 'Cards');
       const allBtns = [btnName, btnLevel];
@@ -196,7 +261,7 @@ const SBT_UI = (() => {
       function setActive(activeBtn, label, asc) {
         allBtns.forEach(b => b.classList.remove('sbt-sort-active'));
         activeBtn.classList.add('sbt-sort-active');
-        activeBtn.textContent = `${label} ${asc ? '↑' : '↓'}`;
+        activeBtn.textContent = label + ' ' + (asc ? '\u2191' : '\u2193');
         if (activeBtn !== btnName) btnName.textContent = 'Name';
         if (activeBtn !== btnLevel) btnLevel.textContent = 'Level';
         if (btnCards && activeBtn !== btnCards) btnCards.textContent = 'Cards';
@@ -242,7 +307,10 @@ const SBT_UI = (() => {
     container.appendChild(list);
 
     function renderList(sortedItems) {
-      list.innerHTML = '';
+      // Clear list safely (no innerHTML)
+      while (list.firstChild) {
+        list.removeChild(list.firstChild);
+      }
       sortedItems.forEach(item => {
         const li = document.createElement('li');
         if (typeof item === 'string') {
@@ -250,17 +318,15 @@ const SBT_UI = (() => {
         } else if (item.gameName) {
           li.appendChild(el('span', 'sbt-drop-name', item.gameName));
           if (item.badgeCount) {
-            // Badge-ready: "Game — 1 badge ready · Lvl 3 → Lvl 4" (no cards)
-            let info = ` — ${item.badgeCount} badge${item.badgeCount > 1 ? 's' : ''} ready`;
-            info += ` · Lvl ${item.badgeLevel} → Lvl ${item.nextLevel || item.badgeLevel + 1}`;
+            let info = ' \u2014 ' + item.badgeCount + ' badge' + (item.badgeCount > 1 ? 's' : '') + ' ready';
+            info += ' \u00B7 Lvl ' + item.badgeLevel + ' \u2192 Lvl ' + (item.nextLevel || item.badgeLevel + 1);
             li.appendChild(el('span', 'sbt-drop-info', info));
           } else {
-            // Booster-eligible: "Game — Lvl 3 · 3/5 cards" or "Game — Lvl 0 · 0 cards"
-            let info = ` — Lvl ${item.badgeLevel}`;
+            let info = ' \u2014 Lvl ' + item.badgeLevel;
             if (item.cardsTotal > 0) {
-              info += ` · ${item.cardsCollected || 0}/${item.cardsTotal} cards`;
+              info += ' \u00B7 ' + (item.cardsCollected || 0) + '/' + item.cardsTotal + ' cards';
             } else {
-              info += ` · ${item.cardsCollected || 0} cards`;
+              info += ' \u00B7 ' + (item.cardsCollected || 0) + ' cards';
             }
             li.appendChild(el('span', 'sbt-drop-info', info));
           }
@@ -274,20 +340,21 @@ const SBT_UI = (() => {
   }
 
   // ──────────────────────────────────────────────
-  // Level Goal Calculator — uses TOTAL XP
+  // Level Goal Calculator
   // ──────────────────────────────────────────────
 
   function buildLevelCalc(data) {
     const row = el('div', 'sbt-calc-row');
 
-    row.appendChild(el('span', 'sbt-calc-label', '🎯 Target level'));
+    row.appendChild(el('span', 'sbt-calc-label', '\uD83C\uDFAF Target level'));
 
     const input = document.createElement('input');
     input.type = 'number';
     input.className = 'sbt-calc-input';
     input.id = 'sbt-level-goal-input';
     input.min = data.currentLevel + 1;
-    input.placeholder = `${data.currentLevel + 10}`;
+    input.max = 99999;
+    input.placeholder = '' + (data.currentLevel + 10);
     row.appendChild(input);
 
     const result = el('span', 'sbt-calc-result');
@@ -304,12 +371,15 @@ const SBT_UI = (() => {
             ? 'Already there!' : '';
           return;
         }
-        // Use total XP for accurate calculation
+        if (target > 99999) {
+          result.textContent = 'Max target: 99999';
+          return;
+        }
         const calc = SBT_Calculator.badgesNeededFromTotalXP(data.totalXP, target);
         const bonus = SBT_Booster.compareBonusAtLevel(data.currentLevel, target);
-        let text = `→ ${calc.badgesNeeded} badges (${calc.xpNeeded.toLocaleString()} XP)`;
+        let text = '\u2192 ' + calc.badgesNeeded + ' badges (' + calc.xpNeeded.toLocaleString() + ' XP)';
         if (bonus.improvement > 0) {
-          text += ` · Booster +${bonus.currentBonus}% → +${bonus.targetBonus}%`;
+          text += ' \u00B7 Booster +' + bonus.currentBonus + '% \u2192 +' + bonus.targetBonus + '%';
         }
         result.textContent = text;
       }, 250);
@@ -325,14 +395,14 @@ const SBT_UI = (() => {
   function buildCraftRow(data, callbacks) {
     const row = el('div', 'sbt-craft-row');
 
-    const btn = el('button', 'sbt-btn sbt-btn-craft', `⚒️ Craft All (${data.readyToCraft})`);
+    const btn = el('button', 'sbt-btn sbt-btn-craft', '\u2692\uFE0F Craft All (' + data.readyToCraft + ')');
     btn.id = 'sbt-craft-all-btn';
     btn.disabled = data.readyToCraft === 0;
     btn.addEventListener('click', () => {
       showConfirmModal(
         'Craft All Badges',
-        `Craft ${data.readyToCraft} badge(s)? (1.5s delay between each)`,
-        () => { if (callbacks.onCraftAll) callbacks.onCraftAll(); }
+        'Craft ' + (_currentData ? _currentData.readyToCraft : data.readyToCraft) + ' badge(s)? (1.5s delay between each)',
+        () => { if (_currentCallbacks && _currentCallbacks.onCraftAll) _currentCallbacks.onCraftAll(); }
       );
     });
     row.appendChild(btn);
@@ -348,7 +418,7 @@ const SBT_UI = (() => {
     const status = el('span', 'sbt-craft-status');
     status.id = 'sbt-craft-status';
     progress.appendChild(status);
-    const stopBtn = el('button', 'sbt-btn sbt-btn-stop', '✕');
+    const stopBtn = el('button', 'sbt-btn sbt-btn-stop', '\u2715');
     stopBtn.id = 'sbt-craft-abort-btn';
     stopBtn.title = 'Stop crafting';
     stopBtn.addEventListener('click', () => SBT_Crafter.abortCrafting());
@@ -371,17 +441,17 @@ const SBT_UI = (() => {
     if (progressEl) progressEl.classList.add('sbt-active');
 
     const fillEl = document.getElementById('sbt-craft-progress-fill');
-    if (fillEl) fillEl.style.width = `${(current / total) * 100}%`;
+    if (fillEl) fillEl.style.width = ((current / total) * 100) + '%';
 
     const statusEl = document.getElementById('sbt-craft-status');
-    if (statusEl) statusEl.textContent = `${current}/${total}`;
+    if (statusEl) statusEl.textContent = current + '/' + total;
 
     const logEl = document.getElementById('sbt-craft-progress-log');
     if (logEl) {
       logEl.classList.add('sbt-active');
-      const icon = result.success ? '✓' : '✗';
+      const icon = result.success ? '\u2713' : '\u2717';
       const cls = result.success ? 'sbt-log-ok' : 'sbt-log-fail';
-      const entry = el('div', cls, `${icon} ${gameName}`);
+      const entry = el('div', cls, icon + ' ' + gameName);
       logEl.insertBefore(entry, logEl.firstChild);
     }
 
@@ -391,7 +461,7 @@ const SBT_UI = (() => {
 
   function showCraftComplete(results) {
     const statusEl = document.getElementById('sbt-craft-status');
-    if (statusEl) statusEl.textContent = `Done: ✓${results.succeeded} ✗${results.failed}`;
+    if (statusEl) statusEl.textContent = 'Done: \u2713' + results.succeeded + ' \u2717' + results.failed;
 
     const stopBtn = document.getElementById('sbt-craft-abort-btn');
     if (stopBtn) stopBtn.style.display = 'none';
@@ -463,6 +533,7 @@ const SBT_UI = (() => {
 
   return {
     renderPanel,
+    updatePanel,
     updateCraftProgress,
     showCraftComplete
   };

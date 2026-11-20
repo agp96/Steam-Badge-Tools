@@ -18,9 +18,10 @@ const SBT_Crafter = (() => {
    * @param {number} appId - The game's App ID
    * @param {string} sessionId - Steam session ID from the page
    * @param {number} [series=1] - Badge series (1 for normal, foil may differ)
+   * @param {boolean} [isFoil=false] - Whether this is a foil badge
    * @returns {Promise<{ success: boolean, message: string }>}
    */
-  async function craftBadge(appId, sessionId, series = 1) {
+  async function craftBadge(appId, sessionId, series = 1, isFoil = false) {
     if (!appId || !sessionId) {
       return { success: false, message: 'Missing appId or sessionId' };
     }
@@ -31,16 +32,16 @@ const SBT_Crafter = (() => {
     }
 
     const baseUrl = userId.type === 'steamid64'
-      ? `https://steamcommunity.com/profiles/${userId.id}`
-      : `https://steamcommunity.com/id/${userId.id}`;
+      ? 'https://steamcommunity.com/profiles/' + userId.id
+      : 'https://steamcommunity.com/id/' + userId.id;
 
-    const craftUrl = `${baseUrl}/ajaxcraftbadge/`;
+    const craftUrl = baseUrl + '/ajaxcraftbadge/';
 
     try {
       const formData = new FormData();
       formData.append('appid', appId.toString());
       formData.append('series', series.toString());
-      formData.append('border', '0');
+      formData.append('border', isFoil ? '1' : '0');
       formData.append('sessionid', sessionId);
 
       const response = await fetch(craftUrl, {
@@ -50,7 +51,7 @@ const SBT_Crafter = (() => {
       });
 
       if (!response.ok) {
-        return { success: false, message: `HTTP ${response.status}: ${response.statusText}` };
+        return { success: false, message: 'HTTP ' + response.status + ': ' + response.statusText };
       }
 
       const data = await response.json();
@@ -59,9 +60,10 @@ const SBT_Crafter = (() => {
         return { success: true, message: 'Badge crafted successfully!' };
       }
 
-      return { success: true, message: 'Request sent (verify manually).' };
+      // No rgBadges in response — likely failed
+      return { success: false, message: 'No badge data in response (verify manually).' };
     } catch (err) {
-      return { success: false, message: `Error: ${err.message}` };
+      return { success: false, message: 'Error: ' + err.message };
     }
   }
 
@@ -113,7 +115,7 @@ const SBT_Crafter = (() => {
         if (signal.aborted) break;
 
         const badge = badgeList[i];
-        const result = await craftBadge(badge.appId, sessionId, badge.isFoil ? 1 : 1);
+        const result = await craftBadge(badge.appId, sessionId, 1, !!badge.isFoil);
 
         results.push({ ...result, gameName: badge.gameName, appId: badge.appId });
 

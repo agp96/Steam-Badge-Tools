@@ -98,6 +98,11 @@ const SBT_InventoryUI = (() => {
   function showSellModal(selectedItems, walletInfo, callbacks) {
     closeModal();
 
+    // Derive currency symbol from wallet info
+    const currencySymbol = SBT_Fees.getCurrencySymbol(
+      walletInfo && walletInfo.wallet_currency ? walletInfo.wallet_currency : 3
+    );
+
     const overlay = el('div', 'sbt-modal-overlay sbt-visible');
     _modalEl = overlay;
 
@@ -127,9 +132,9 @@ const SBT_InventoryUI = (() => {
     adjustBar.appendChild(btnMatchPrice);
     adjustBar.appendChild(btnQuickSell);
 
-    // Separator and Filter button: Select only items whose market price (or buyer price) is 0,03 €
+    // Separator and Filter button: Select only items whose market price is 0,03 €
     const filterSeparator = el('span', 'sbt-adjust-separator', '|');
-    const btnSelectOnly003 = el('button', 'sbt-btn sbt-btn-sm', 'Select only 0,03 €');
+    const btnSelectOnly003 = el('button', 'sbt-btn sbt-btn-sm', 'Select only 0,03 ' + currencySymbol);
     adjustBar.appendChild(filterSeparator);
     adjustBar.appendChild(btnSelectOnly003);
 
@@ -150,24 +155,64 @@ const SBT_InventoryUI = (() => {
     const table = el('table', 'sbt-modal-table');
     tableContainer.appendChild(table);
 
-    // Table Header
+    // Table Header — built with safe DOM (no innerHTML)
     const thead = el('thead');
     const headerRow = el('tr');
-    headerRow.innerHTML = `
-      <th style="width: 32px;"><input type="checkbox" id="sbt-select-all-modal" checked></th>
-      <th style="width: 48px;">Item</th>
-      <th>Name</th>
-      <th id="sbt-sort-market-price" style="width: 140px; cursor: pointer; user-select: none;" title="Click to sort by Market Price">Market Price <span class="sbt-sort-arrow">&#x21C5;</span></th>
-      <th style="width: 120px;">Buyer Pays</th>
-      <th style="width: 110px;">You Receive</th>
-      <th style="width: 140px;">Status</th>
-    `;
+
+    // Column: Checkbox
+    const thCheck = el('th');
+    thCheck.style.width = '32px';
+    const masterChk = document.createElement('input');
+    masterChk.type = 'checkbox';
+    masterChk.id = 'sbt-select-all-modal';
+    masterChk.checked = true;
+    thCheck.appendChild(masterChk);
+    headerRow.appendChild(thCheck);
+
+    // Column: Item icon
+    const thIcon = el('th', '', 'Item');
+    thIcon.style.width = '48px';
+    headerRow.appendChild(thIcon);
+
+    // Column: Name
+    headerRow.appendChild(el('th', '', 'Name'));
+
+    // Column: Market Price (sortable)
+    const thMarket = el('th');
+    thMarket.id = 'sbt-sort-market-price';
+    thMarket.style.width = '140px';
+    thMarket.style.cursor = 'pointer';
+    thMarket.style.userSelect = 'none';
+    thMarket.title = 'Click to sort by Market Price';
+    thMarket.appendChild(document.createTextNode('Market Price '));
+    const arrowSpan = el('span', 'sbt-sort-arrow', '\u21C5');
+    thMarket.appendChild(arrowSpan);
+    headerRow.appendChild(thMarket);
+
+    // Column: Buyer Pays
+    const thBuyer = el('th', '', 'Buyer Pays');
+    thBuyer.style.width = '120px';
+    headerRow.appendChild(thBuyer);
+
+    // Column: You Receive
+    const thReceive = el('th', '', 'You Receive');
+    thReceive.style.width = '110px';
+    headerRow.appendChild(thReceive);
+
+    // Column: Status
+    const thStatus = el('th', '', 'Status');
+    thStatus.style.width = '140px';
+    headerRow.appendChild(thStatus);
+
     thead.appendChild(headerRow);
     table.appendChild(thead);
 
     const tbody = el('tbody');
     table.appendChild(tbody);
     modal.appendChild(tableContainer);
+
+    // Sale state flags
+    let saleDone = false;
 
     // Model state per row
     const rowStates = selectedItems.map(item => {
@@ -192,6 +237,7 @@ const SBT_InventoryUI = (() => {
         marketMedianCents: medianCents,
         priceLoaded: Boolean(cached),
         statusText: 'Pending',
+        _userEdited: false,
         elements: {}
       };
     });
@@ -237,7 +283,7 @@ const SBT_InventoryUI = (() => {
         : (state.marketLowestCents > 0 ? state.marketLowestCents : 0);
 
       if (state.priceLoaded && initialMedian > 0) {
-        initialMarketText = SBT_Fees.formatCentsToCurrency(initialMedian, SBT_Fees.DEFAULT_CURRENCY_SYMBOL);
+        initialMarketText = SBT_Fees.formatCentsToCurrency(initialMedian, currencySymbol);
       }
       const tdMarket = el('td', 'sbt-market-cell', initialMarketText);
       state.elements.marketCell = tdMarket;
@@ -246,23 +292,24 @@ const SBT_InventoryUI = (() => {
       const tdBuyer = el('td');
       const buyerInput = el('input', 'sbt-input-price');
       buyerInput.type = 'text';
-      buyerInput.value = SBT_Fees.formatCentsToCurrency(state.buyerPriceCents, SBT_Fees.DEFAULT_CURRENCY_SYMBOL);
+      buyerInput.value = SBT_Fees.formatCentsToCurrency(state.buyerPriceCents, currencySymbol);
       buyerInput.addEventListener('change', () => {
+        state._userEdited = true;
         const parsedCents = SBT_Fees.parseSteamPriceToCents(buyerInput.value);
         const validCents = Math.max(3, parsedCents);
         state.buyerPriceCents = validCents;
-        buyerInput.value = SBT_Fees.formatCentsToCurrency(validCents, SBT_Fees.DEFAULT_CURRENCY_SYMBOL);
+        buyerInput.value = SBT_Fees.formatCentsToCurrency(validCents, currencySymbol);
         
         const feeRes = SBT_Fees.calculateFeeFromBuyerPrice(validCents, state.item.publisher_fee, walletInfo);
         state.priceReceiveCents = feeRes.receivedAmount;
-        state.elements.netCell.textContent = SBT_Fees.formatCentsToCurrency(state.priceReceiveCents, SBT_Fees.DEFAULT_CURRENCY_SYMBOL);
+        state.elements.netCell.textContent = SBT_Fees.formatCentsToCurrency(state.priceReceiveCents, currencySymbol);
         updateSummary();
       });
       state.elements.buyerInput = buyerInput;
       tdBuyer.appendChild(buyerInput);
       tr.appendChild(tdBuyer);
 
-      const tdNet = el('td', 'sbt-net-cell', SBT_Fees.formatCentsToCurrency(state.priceReceiveCents, SBT_Fees.DEFAULT_CURRENCY_SYMBOL));
+      const tdNet = el('td', 'sbt-net-cell', SBT_Fees.formatCentsToCurrency(state.priceReceiveCents, currencySymbol));
       state.elements.netCell = tdNet;
       tr.appendChild(tdNet);
 
@@ -273,7 +320,6 @@ const SBT_InventoryUI = (() => {
       tbody.appendChild(tr);
     });
 
-    const masterChk = headerRow.querySelector('#sbt-select-all-modal');
     masterChk.addEventListener('change', () => {
       const val = masterChk.checked;
       rowStates.forEach(s => {
@@ -311,16 +357,29 @@ const SBT_InventoryUI = (() => {
 
     const btnConfirm = el('button', 'sbt-btn sbt-btn-green', 'Confirm and Sell Selected');
     btnConfirm.addEventListener('click', () => {
+      // If sale is done, clicking closes the modal
+      if (saleDone) {
+        closeModal();
+        if (callbacks.onClose) callbacks.onClose();
+        return;
+      }
+
       const activeRows = rowStates.filter(s => s.included);
       if (activeRows.length === 0) {
         alert('Please select at least one item to sell.');
         return;
       }
 
+      // Disable all interactive controls during sale
       btnConfirm.disabled = true;
-      btnMatchLowest.disabled = true;
+      btnMatchPrice.disabled = true;
       btnQuickSell.disabled = true;
-      btnUseMedian.disabled = true;
+      btnSelectOnly003.disabled = true;
+      masterChk.disabled = true;
+      rowStates.forEach(s => {
+        s.elements.chk.disabled = true;
+        s.elements.buyerInput.disabled = true;
+      });
       progressContainer.classList.remove('sbt-hidden');
 
       if (callbacks.onConfirmSale) {
@@ -343,7 +402,7 @@ const SBT_InventoryUI = (() => {
             progressText.textContent = 'Done: ' + batchRes.succeeded + ' listed, ' + batchRes.failed + ' errors.';
             btnConfirm.textContent = 'Close';
             btnConfirm.disabled = false;
-            btnConfirm.onclick = () => closeModal();
+            saleDone = true;
           }
         });
       }
@@ -367,17 +426,21 @@ const SBT_InventoryUI = (() => {
       });
 
       sumCount.textContent = 'Total items: ' + active.length;
-      sumGross.textContent = 'Total Buyer: ' + SBT_Fees.formatCentsToCurrency(grossCents, SBT_Fees.DEFAULT_CURRENCY_SYMBOL);
-      sumNet.textContent = 'Net Profit: ' + SBT_Fees.formatCentsToCurrency(netCents, SBT_Fees.DEFAULT_CURRENCY_SYMBOL);
+      sumGross.textContent = 'Total Buyer: ' + SBT_Fees.formatCentsToCurrency(grossCents, currencySymbol);
+      sumNet.textContent = 'Net Profit: ' + SBT_Fees.formatCentsToCurrency(netCents, currencySymbol);
     }
 
-    // Filter button: Select only items with 0,03 € (3 cents)
+    // Helper: get effective market price (median-first, then lowest, then buyerPrice)
+    function getEffectiveMarketPrice(s) {
+      if (s.marketMedianCents > 0) return s.marketMedianCents;
+      if (s.marketLowestCents > 0) return s.marketLowestCents;
+      return s.buyerPriceCents;
+    }
+
+    // Filter button: Select only items with 0,03 (3 cents)
     btnSelectOnly003.addEventListener('click', () => {
       rowStates.forEach(s => {
-        const effective = (s.marketLowestCents > 0)
-          ? s.marketLowestCents
-          : (s.marketMedianCents > 0 ? s.marketMedianCents : s.buyerPriceCents);
-
+        const effective = getEffectiveMarketPrice(s);
         const is003 = (effective === 3 || s.buyerPriceCents === 3);
         s.included = is003;
         if (s.elements.chk) s.elements.chk.checked = is003;
@@ -392,24 +455,22 @@ const SBT_InventoryUI = (() => {
       updateSummary();
     });
 
-    // Sorting by Market Price
+    // Sorting by Market Price (unified: median-first)
     let sortDirection = 0; // 0: none, 1: asc, -1: desc
-    const thSortMarket = headerRow.querySelector('#sbt-sort-market-price');
-    const arrowSpan = headerRow.querySelector('.sbt-sort-arrow');
 
-    if (thSortMarket) {
-      thSortMarket.addEventListener('click', () => {
+    if (thMarket) {
+      thMarket.addEventListener('click', () => {
         if (sortDirection === 0 || sortDirection === -1) {
           sortDirection = 1; // Ascending
-          arrowSpan.innerHTML = '&#x25B2;';
+          arrowSpan.textContent = '\u25B2';
         } else {
           sortDirection = -1; // Descending
-          arrowSpan.innerHTML = '&#x25BC;';
+          arrowSpan.textContent = '\u25BC';
         }
 
         rowStates.sort((a, b) => {
-          const priceA = (a.marketLowestCents > 0) ? a.marketLowestCents : (a.marketMedianCents > 0 ? a.marketMedianCents : a.buyerPriceCents);
-          const priceB = (b.marketLowestCents > 0) ? b.marketLowestCents : (b.marketMedianCents > 0 ? b.marketMedianCents : b.buyerPriceCents);
+          const priceA = getEffectiveMarketPrice(a);
+          const priceB = getEffectiveMarketPrice(b);
           return (priceA - priceB) * sortDirection;
         });
 
@@ -428,19 +489,21 @@ const SBT_InventoryUI = (() => {
         const targetCents = priceGetter(s);
         if (targetCents && targetCents >= 3) {
           s.buyerPriceCents = targetCents;
-          s.elements.buyerInput.value = SBT_Fees.formatCentsToCurrency(targetCents, SBT_Fees.DEFAULT_CURRENCY_SYMBOL);
+          s.elements.buyerInput.value = SBT_Fees.formatCentsToCurrency(targetCents, currencySymbol);
           const feeRes = SBT_Fees.calculateFeeFromBuyerPrice(targetCents, s.item.publisher_fee, walletInfo);
           s.priceReceiveCents = feeRes.receivedAmount;
-          s.elements.netCell.textContent = SBT_Fees.formatCentsToCurrency(s.priceReceiveCents, SBT_Fees.DEFAULT_CURRENCY_SYMBOL);
+          s.elements.netCell.textContent = SBT_Fees.formatCentsToCurrency(s.priceReceiveCents, currencySymbol);
         }
       });
       updateSummary();
     }
 
+    // Match Market Price: median-first
     btnMatchPrice.addEventListener('click', () => {
       applyGlobalPriceAdjustment(s => s.marketMedianCents || s.marketLowestCents || 3);
     });
 
+    // Quick Undercut: median-first minus 1
     btnQuickSell.addEventListener('click', () => {
       applyGlobalPriceAdjustment(s => {
         const base = s.marketMedianCents || s.marketLowestCents || 4;
@@ -468,24 +531,26 @@ const SBT_InventoryUI = (() => {
             if (priceData.status === 'rate_limited') {
               marketText = 'Rate limit (Steam)';
             } else if (effectiveMedian > 0) {
-              marketText = SBT_Fees.formatCentsToCurrency(effectiveMedian, SBT_Fees.DEFAULT_CURRENCY_SYMBOL);
+              marketText = SBT_Fees.formatCentsToCurrency(effectiveMedian, currencySymbol);
             } else {
               marketText = 'No active listings';
             }
 
             s.elements.marketCell.textContent = marketText;
 
-            // Default to median price (with lowest price as fallback)
-            const defaultPrice = (priceData.medianPriceCents > 0)
-              ? priceData.medianPriceCents
-              : (priceData.lowestPriceCents > 0 ? priceData.lowestPriceCents : 0);
+            // Skip updating buyer price if user has manually edited it
+            if (!s._userEdited) {
+              const defaultPrice = (priceData.medianPriceCents > 0)
+                ? priceData.medianPriceCents
+                : (priceData.lowestPriceCents > 0 ? priceData.lowestPriceCents : 0);
 
-            if (defaultPrice >= 3) {
-              s.buyerPriceCents = defaultPrice;
-              s.elements.buyerInput.value = SBT_Fees.formatCentsToCurrency(s.buyerPriceCents, SBT_Fees.DEFAULT_CURRENCY_SYMBOL);
-              const feeRes = SBT_Fees.calculateFeeFromBuyerPrice(s.buyerPriceCents, s.item.publisher_fee, walletInfo);
-              s.priceReceiveCents = feeRes.receivedAmount;
-              s.elements.netCell.textContent = SBT_Fees.formatCentsToCurrency(s.priceReceiveCents, SBT_Fees.DEFAULT_CURRENCY_SYMBOL);
+              if (defaultPrice >= 3) {
+                s.buyerPriceCents = defaultPrice;
+                s.elements.buyerInput.value = SBT_Fees.formatCentsToCurrency(s.buyerPriceCents, currencySymbol);
+                const feeRes = SBT_Fees.calculateFeeFromBuyerPrice(s.buyerPriceCents, s.item.publisher_fee, walletInfo);
+                s.priceReceiveCents = feeRes.receivedAmount;
+                s.elements.netCell.textContent = SBT_Fees.formatCentsToCurrency(s.priceReceiveCents, currencySymbol);
+              }
             }
           }
         });

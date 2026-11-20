@@ -9,8 +9,6 @@
 (function SBT_InventoryContent() {
   'use strict';
 
-  console.log('[SBT] Inventory content script initialized.');
-
   let _bridgeData = {
     sessionId: null,
     country: 'ES',
@@ -55,13 +53,12 @@
 
   async function syncInventoryData() {
     const data = await requestBridgeData();
-    if (data && data.items && data.items.length > 0) {
+    if (data && data.items) {
       _bridgeData = data;
       _itemDictByAssetId.clear();
       data.items.forEach(item => {
         _itemDictByAssetId.set(String(item.assetid), item);
       });
-      console.log('[SBT] Synced ' + data.items.length + ' items from bridge.');
     }
   }
 
@@ -81,14 +78,8 @@
     if (m) {
       return { appid: m[1], contextid: m[2], assetid: m[3] };
     }
-    
-    if (target.rgItem) {
-      return {
-        appid: String(target.rgItem.appid || '753'),
-        contextid: String(target.rgItem.contextid || '6'),
-        assetid: String(target.rgItem.assetid || target.rgItem.id)
-      };
-    }
+    // Note: target.rgItem is NOT available in the isolated (content script) world
+    // due to Firefox Xray vision. Item data is obtained via the bridge instead.
     return null;
   }
 
@@ -196,31 +187,33 @@
     await syncInventoryData();
     if (_selectedAssetIds.size === 0) return;
 
+    // Filter: only include marketable items
     const selectedList = [];
     _selectedAssetIds.forEach(assetid => {
       const item = _itemDictByAssetId.get(assetid);
       if (item) {
+        if (item.marketable === false || item.marketable === 0) return; // Skip non-marketable
         selectedList.push({ ...item });
-      } else {
-        selectedList.push({
-          assetid,
-          appid: _bridgeData.activeInventory?.appid || '753',
-          contextid: _bridgeData.activeInventory?.contextid || '6',
-          amount: 1,
-          name: 'Item #' + assetid,
-          market_hash_name: '',
-          marketable: true,
-          icon_url: '',
-          publisher_fee: null
-        });
       }
     });
+
+    if (selectedList.length === 0) {
+      alert('None of the selected items are marketable.');
+      return;
+    }
+
+    // Local abort flag scoped to this modal instance (avoids race condition on rapid close/reopen)
+    let modalAborted = false;
 
     const modalController = SBT_InventoryUI.showSellModal(
       selectedList,
       _bridgeData.walletInfo,
       {
-        onClose: () => {},
+        onClose: () => {
+          // Abort any ongoing price fetches for this modal instance
+          modalAborted = true;
+          SBT_PriceFetcher.abortFetching();
+        },
         onConfirmSale: (activeRows, callbacks) => {
           executeMassSale(activeRows, callbacks);
         }
@@ -234,9 +227,15 @@
     // Query prices sequentially with strict rate-limiting (8s per unique item)
     (async () => {
       for (const marketHashName of uniqueNames) {
+        // Check if modal was closed / fetch was aborted
+        if (modalAborted) break;
+
         const sampleItem = selectedList.find(i => i.market_hash_name === marketHashName);
         const appid = sampleItem?.appid || _bridgeData.activeInventory?.appid || '753';
         const priceData = await SBT_PriceFetcher.fetchPrice(appid, marketHashName, currency, country);
+
+        if (modalAborted) break;
+
         if (priceData && modalController) {
           modalController.setRowPriceData(marketHashName, priceData);
         }

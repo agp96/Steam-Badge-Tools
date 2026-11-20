@@ -12,10 +12,24 @@ const SBT_PriceFetcher = (() => {
   const _pendingTasks = new Map(); // key -> Array of { resolve, reject }
   const _queue = [];
   let _isProcessing = false;
-  const REQUEST_DELAY_MS = 8000; // Exactamente 8 segundos entre peticiones
+  let _aborted = false;
+  let _delayController = null;
+  const REQUEST_DELAY_MS = 8000;
 
   function delay(ms) {
-    return new Promise(resolve => setTimeout(resolve, ms));
+    return new Promise((resolve, reject) => {
+      _delayController = new AbortController();
+      const signal = _delayController.signal;
+      const timer = setTimeout(() => {
+        _delayController = null;
+        resolve();
+      }, ms);
+      signal.addEventListener('abort', () => {
+        clearTimeout(timer);
+        _delayController = null;
+        resolve(); // Resolve (not reject) so processQueue can check _aborted
+      });
+    });
   }
 
   async function fetchPrice(appid, marketHashName, currency = 3, country = 'ES') {
@@ -24,7 +38,6 @@ const SBT_PriceFetcher = (() => {
       return _cache.get(key);
     }
 
-    // Si ya hay una consulta en curso para el mismo item, agruparla a la misma promesa
     if (_pendingTasks.has(key)) {
       return new Promise((resolve) => {
         _pendingTasks.get(key).push(resolve);
@@ -41,8 +54,21 @@ const SBT_PriceFetcher = (() => {
   async function processQueue() {
     if (_isProcessing || _queue.length === 0) return;
     _isProcessing = true;
+    _aborted = false;
 
     while (_queue.length > 0) {
+      if (_aborted) {
+        // Drain remaining items as aborted
+        while (_queue.length > 0) {
+          const task = _queue.shift();
+          notifyListeners(task.key, {
+            lowestPriceCents: 0, medianPriceCents: 0, effectivePriceCents: 0,
+            raw: null, status: 'aborted'
+          });
+        }
+        break;
+      }
+
       const task = _queue.shift();
       const key = task.key;
 
@@ -83,15 +109,12 @@ const SBT_PriceFetcher = (() => {
           };
           _cache.set(key, result);
         } else if (response.status === 429) {
-          // Si priceoverview está temporalmente bloqueado por IP, consultamos la página html del listing de mercado
-          console.warn('[SBT] priceoverview rate-limited (429). Falling back to market listing page...');
+          // Rate-limited on priceoverview, fall back to market listing page
           try {
             const listingUrl = 'https://steamcommunity.com/market/listings/' + task.appid + '/' + encodedName;
             const listingResp = await fetch(listingUrl, { credentials: 'include' });
-            console.log('[SBT] Listing URL requested:', listingUrl, 'Status:', listingResp.status);
             if (listingResp.ok) {
               const html = await listingResp.text();
-              console.log('[SBT] Listing page loaded (' + html.length + ' chars). Searching price markers...');
               
               let parsedCents = 0;
 
@@ -104,12 +127,10 @@ const SBT_PriceFetcher = (() => {
               if (itemIdMatch && itemIdMatch[1]) {
                 try {
                   const itemId = itemIdMatch[1];
-                  console.log('[SBT] Found item_nameid:', itemId, 'Fetching itemordershistogram...');
                   const histUrl = 'https://steamcommunity.com/market/itemordershistogram?country=' + task.country + '&language=spanish&currency=' + task.currency + '&item_nameid=' + itemId + '&two_factor=0';
                   const histResp = await fetch(histUrl, { credentials: 'include' });
                   if (histResp.ok) {
                     const histData = await histResp.json();
-                    console.log('[SBT] itemordershistogram response:', histData?.lowest_sell_order);
                     if (histData && histData.lowest_sell_order) {
                       parsedCents = parseInt(histData.lowest_sell_order, 10);
                     } else if (histData && histData.sell_order_graph && histData.sell_order_graph.length > 0) {
@@ -117,13 +138,11 @@ const SBT_PriceFetcher = (() => {
                     }
                   }
                 } catch (e) {
-                  console.warn('[SBT] itemordershistogram fetch error:', e);
+                  // itemordershistogram fetch error
                 }
-              } else {
-                console.log('[SBT] No item_nameid match found in listing HTML.');
               }
 
-              // Strategy B: Embedded g_rgListingInfo price (active non-commodity listings)
+              // Strategy B: Embedded g_rgListingInfo price
               if (!parsedCents || parsedCents <= 0) {
                 const listingInfoMatch = html.match(/"converted_price"\s*:\s*(\d+)[\s\S]*?"converted_fee"\s*:\s*(\d+)/i);
                 if (listingInfoMatch && listingInfoMatch[1]) {
@@ -146,7 +165,7 @@ const SBT_PriceFetcher = (() => {
                 }
               }
 
-              // Strategy D: Search Render endpoint (/market/search/render/) with strict exact match
+              // Strategy D: Search Render endpoint with rate-limit delays and currency param
               if (!parsedCents || parsedCents <= 0) {
                 try {
                   const cleanName = task.marketHashName.replace(/^\d+-/, '').trim();
@@ -157,18 +176,23 @@ const SBT_PriceFetcher = (() => {
                     encodeURIComponent(cleanName)
                   ];
 
-                  // Extract game appid if marketHashName is formatted like "292410-:DYNO:"
                   const gameAppIdMatch = task.marketHashName.match(/^(\d+)-/);
                   const gameTag = gameAppIdMatch ? ('&category_753_Game[]=tag_app_' + gameAppIdMatch[1]) : '';
+                  let strategyDAborted = false;
 
                   for (const q of queriesToTry) {
-                    // Try with game tag filter first for pinpoint accuracy, then general
+                    if (strategyDAborted || _aborted) break;
+
                     const searchUrls = [
-                      'https://steamcommunity.com/market/search/render/?query=' + q + '&start=0&count=10&appid=' + task.appid + gameTag + '&norender=1',
-                      'https://steamcommunity.com/market/search/render/?query=' + q + '&start=0&count=10&appid=' + task.appid + '&norender=1'
+                      'https://steamcommunity.com/market/search/render/?query=' + q + '&start=0&count=10&appid=' + task.appid + gameTag + '&currency=' + task.currency + '&norender=1',
+                      'https://steamcommunity.com/market/search/render/?query=' + q + '&start=0&count=10&appid=' + task.appid + '&currency=' + task.currency + '&norender=1'
                     ];
 
                     for (const sUrl of searchUrls) {
+                      if (strategyDAborted || _aborted) break;
+
+                      // Delay between search requests to avoid bursts after 429
+                      await delay(2000);
                       const sResp = await fetch(sUrl, { credentials: 'include' });
                       if (sResp.ok) {
                         const sData = await sResp.json();
@@ -182,7 +206,6 @@ const SBT_PriceFetcher = (() => {
                           });
 
                           if (match) {
-                            console.log('[SBT] Matched exact candidate:', match.name, 'Hash:', match.hash_name, 'Price:', match.sell_price, match.sell_price_text);
                             if (match.sell_price) {
                               parsedCents = match.sell_price;
                               break;
@@ -192,17 +215,20 @@ const SBT_PriceFetcher = (() => {
                             }
                           }
                         }
+                      } else if (sResp.status === 429) {
+                        // If search also returns 429, stop both loops
+                        strategyDAborted = true;
+                        break;
                       }
                     }
                     if (parsedCents > 0) break;
                   }
                 } catch (sErr) {
-                  console.warn('[SBT] Search render fallback error:', sErr);
+                  // Search render fallback error
                 }
               }
 
               if (parsedCents > 0) {
-                console.log('[SBT] Successfully retrieved market price via listing fallback:', task.marketHashName, parsedCents, 'cents');
                 result = {
                   lowestPriceCents: parsedCents,
                   medianPriceCents: parsedCents,
@@ -211,14 +237,10 @@ const SBT_PriceFetcher = (() => {
                   status: 'ok'
                 };
                 _cache.set(key, result);
-              } else {
-                // Diagnostic sample log: first 400 chars of market elements in html
-                const sample = (html.match(/market_[a-zA-Z0-9_]+/g) || []).slice(0, 15).join(', ');
-                console.warn('[SBT] Could not parse order price for:', task.marketHashName, 'Markers in page:', sample);
               }
             }
           } catch (fallbackErr) {
-            console.warn('[SBT] Listing page fallback error:', fallbackErr);
+            // Listing page fallback error
           }
 
           if (!result) {
@@ -241,7 +263,6 @@ const SBT_PriceFetcher = (() => {
           };
         }
       } catch (err) {
-        console.warn('[SBT] Error fetching price for:', task.marketHashName, err);
         result = {
           lowestPriceCents: 0,
           medianPriceCents: 0,
@@ -253,7 +274,6 @@ const SBT_PriceFetcher = (() => {
 
       notifyListeners(key, result);
 
-      // Si quedan elementos en la cola, esperar rigurosamente 8 segundos entre cada petición
       if (_queue.length > 0) {
         await delay(REQUEST_DELAY_MS);
       }
@@ -280,10 +300,30 @@ const SBT_PriceFetcher = (() => {
     _cache.clear();
   }
 
+  /**
+   * Aborts the current price-fetching queue and cancels any in-progress delay.
+   */
+  function abortFetching() {
+    _aborted = true;
+    // Cancel any in-progress delay timer
+    if (_delayController) {
+      _delayController.abort();
+    }
+    // Clear remaining queue immediately
+    while (_queue.length > 0) {
+      const task = _queue.shift();
+      notifyListeners(task.key, {
+        lowestPriceCents: 0, medianPriceCents: 0, effectivePriceCents: 0,
+        raw: null, status: 'aborted'
+      });
+    }
+  }
+
   return {
     fetchPrice,
     getCachedPrice,
     clearCache,
+    abortFetching,
     REQUEST_DELAY_MS
   };
 })();
@@ -368,8 +408,15 @@ const SBT_InventorySeller = (() => {
     try {
       for (let i = 0; i < items.length; i++) {
         if (signal.aborted) {
-          results.push({ item: items[i], success: false, status: 'Canceled by user' });
-          continue;
+          // Mark remaining items as canceled
+          for (let j = i; j < items.length; j++) {
+            results.push({ item: items[j], success: false, status: 'Canceled by user' });
+            failed++;
+            if (onProgress) {
+              onProgress(j + 1, items.length, items[j], { success: false, status: 'Canceled by user' });
+            }
+          }
+          break;
         }
 
         const item = items[i];
@@ -391,7 +438,16 @@ const SBT_InventorySeller = (() => {
         }
       }
     } catch (err) {
-      if (err.name !== 'AbortError') {
+      if (err.name === 'AbortError') {
+        // Mark all remaining items as canceled
+        for (let j = results.length; j < items.length; j++) {
+          results.push({ item: items[j], success: false, status: 'Canceled by user' });
+          failed++;
+          if (onProgress) {
+            onProgress(j + 1, items.length, items[j], { success: false, status: 'Canceled by user' });
+          }
+        }
+      } else {
         console.error('[SBT] Batch selling error:', err);
       }
     }
@@ -406,7 +462,8 @@ const SBT_InventorySeller = (() => {
     if (_abortController) {
       _abortController.abort();
     }
-    _isSelling = false;
+    // Do NOT set _isSelling = false here — the loop in sellBatch
+    // will handle cleanup and set _isSelling = false when it exits.
   }
 
   function isSelling() {

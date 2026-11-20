@@ -38,7 +38,7 @@ const SBT_ODS = (() => {
    * Normalizador robusto de títulos de videojuegos:
    * - Elimina acentos y diacríticos.
    * - Expande siglas universales (GTA -> grand theft auto, COD -> call of duty, etc.).
-   * - Unifica números romanos básicos (V -> 5, IV -> 4, etc.).
+   * - Unifica números romanos básicos (V -> 5, IV -> 4, etc.) omitiendo la primera palabra.
    * - Suprime palabras de versión, remaster o edición (Enhanced, Definitive, Remastered, GOTY, Deluxe...).
    * - Quita artículos iniciales (the, a, el, la...).
    */
@@ -50,7 +50,7 @@ const SBT_ODS = (() => {
     text = text.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 
     // 2. Limpiar caracteres de puntuación y símbolos
-    text = text.replace(/[®™©:’'.,\-!?_#+/\\()[\{}|~*]/g, ' ');
+    text = text.replace(/[®™©:’'.,\-!?_#+/\\()\[\]{}|~*]/g, ' ');
 
     // 3. Expandir acrónimos habituales
     text = text.replace(/\bgta\s*([0-9ivx]+)?\b/gi, (m, num) => {
@@ -60,12 +60,17 @@ const SBT_ODS = (() => {
     text = text.replace(/\bteso\b/gi, 'the elder scrolls online');
     text = text.replace(/\bswtor\b/gi, 'star wars the old republic');
 
-    // 4. Normalizar números romanos comunes en títulos
-    text = text.replace(/\bvi\b/g, '6')
-               .replace(/\bv\b/g, '5')
-               .replace(/\biv\b/g, '4')
-               .replace(/\biii\b/g, '3')
-               .replace(/\bii\b/g, '2');
+    // 4. Normalizar números romanos comunes en títulos (omitiendo la primera palabra, ej. "V Rising")
+    text = text.trim();
+    const words = text.split(/\s+/);
+    for (let i = 1; i < words.length; i++) {
+      if (words[i] === 'vi') words[i] = '6';
+      else if (words[i] === 'v') words[i] = '5';
+      else if (words[i] === 'iv') words[i] = '4';
+      else if (words[i] === 'iii') words[i] = '3';
+      else if (words[i] === 'ii') words[i] = '2';
+    }
+    text = words.join(' ');
 
     // 5. Eliminar sufijos comerciales, de reedición o subtítulos de versión
     const noiseWords = [
@@ -97,7 +102,7 @@ const SBT_ODS = (() => {
 
   async function parseODSBuffer(arrayBuffer) {
     const xmlString = await extractContentXmlFromZip(arrayBuffer);
-    if (!xmlString) throw new Error('No se encontró content.xml en el archivo .ods');
+    if (!xmlString) throw new Error('content.xml not found in .ods file');
 
     const parser = new DOMParser();
     const doc = parser.parseFromString(xmlString, 'application/xml');
@@ -247,7 +252,7 @@ const SBT_ODS = (() => {
         break;
       }
     }
-    if (eocdOffset === -1) throw new Error('Archivo ODS inválido.');
+    if (eocdOffset === -1) throw new Error('Invalid ODS file.');
 
     const cdEntries = view.getUint16(eocdOffset + 10, true);
     let cdOffset = view.getUint32(eocdOffset + 16, true);
@@ -319,23 +324,34 @@ const SBT_ODS = (() => {
     const cleanQuery = normalizeTitle(rawTitle);
     if (!cleanQuery) return null;
 
+    // 1. Coincidencia exacta con la clave normalizada — devolver sin ejecutar subcadenas
+    if (gamesMap[cleanQuery]) {
+      return {
+        originalTitle: gamesMap[cleanQuery].originalTitle,
+        platforms: [...gamesMap[cleanQuery].platforms]
+      };
+    }
+
+    // 2. Coincidencias cruzadas (por si en una columna se guardó con subtítulo o variación)
     const matchedPlatforms = new Set();
     let bestOriginalTitle = '';
     let found = false;
 
-    // 1. Coincidencia exacta con la clave normalizada
-    if (gamesMap[cleanQuery]) {
-      gamesMap[cleanQuery].platforms.forEach(p => matchedPlatforms.add(p));
-      bestOriginalTitle = gamesMap[cleanQuery].originalTitle;
-      found = true;
-    }
+    const queryNums = (cleanQuery.match(/\d+/g) || []).sort().join(',');
 
-    // 2. Coincidencias cruzadas (por si en una columna se guardó con subtítulo o variación)
     for (const key in gamesMap) {
-      if (key.length >= 4) {
-        const isSubstringMatch = cleanQuery.includes(key) || key.includes(cleanQuery);
-        
-        if (isSubstringMatch) {
+      if (key.length >= 6 && cleanQuery.length >= 6) {
+        const shorter = key.length <= cleanQuery.length ? key : cleanQuery;
+        const longer = key.length <= cleanQuery.length ? cleanQuery : key;
+        const escapedShorter = shorter.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const boundaryRegex = new RegExp('(^|\\s)' + escapedShorter + '(\\s|$)', 'i');
+
+        if (boundaryRegex.test(longer)) {
+          // Rechazar coincidencias parciales con secuencias numéricas distintas
+          // (ej. "portal" vs "portal 2", "dark souls" vs "dark souls 3")
+          const keyNums = (key.match(/\d+/g) || []).sort().join(',');
+          if (queryNums !== keyNums) continue;
+
           gamesMap[key].platforms.forEach(p => matchedPlatforms.add(p));
           if (!bestOriginalTitle) bestOriginalTitle = gamesMap[key].originalTitle;
           found = true;

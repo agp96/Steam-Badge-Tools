@@ -30,34 +30,57 @@ const SBT_Calculator = (() => {
 
   /**
    * Returns total cumulative XP required to reach a given level from level 0.
+   * O(1) closed-form formula.
    * totalXPForLevel(1) = 100, totalXPForLevel(10) = 1000, totalXPForLevel(100) = 55000
    * @param {number} targetLevel
    * @returns {number}
    */
   function totalXPForLevel(targetLevel) {
     if (targetLevel <= 0) return 0;
-    let total = 0;
-    for (let lvl = 1; lvl <= targetLevel; lvl++) {
-      total += getXPForLevel(lvl);
-    }
-    return total;
+    // Bracket b (0-indexed) = floor((level - 1) / 10) for levels 1..targetLevel
+    // Complete brackets 0..(b-1) each have 10 levels costing (bracket+1)*100 XP each
+    // Partial bracket b has (targetLevel - b*10) levels costing (b+1)*100 XP each
+    const b = Math.floor((targetLevel - 1) / 10); // current bracket (0-indexed)
+    const completeBrackets = b > 0 ? 500 * b * (b + 1) : 0; // sum of 10*(k+1)*100 for k=0..b-1
+    const partialLevels = targetLevel - b * 10;
+    const partialXP = partialLevels * (b + 1) * 100;
+    return completeBrackets + partialXP;
   }
 
   /**
    * Returns the level reached given a total amount of XP.
+   * Uses the bracket structure for O(1) computation via quadratic formula,
+   * with a final adjustment step for precision.
    * @param {number} totalXP
    * @returns {number}
    */
   function levelFromTotalXP(totalXP) {
     if (totalXP <= 0) return 0;
-    let level = 0;
-    let accumulated = 0;
-    while (true) {
-      const cost = getXPForLevel(level + 1);
-      if (accumulated + cost > totalXP) break;
-      accumulated += cost;
+
+    // Each complete bracket b (0-indexed) requires 10*(b+1)*100 = 1000*(b+1) XP
+    // Total XP for all brackets 0..B-1 = 500*B*(B+1)
+    // Find B such that 500*B*(B+1) <= totalXP
+    // 500*B^2 + 500*B - totalXP <= 0
+    // B = floor((-500 + sqrt(250000 + 2000*totalXP)) / 1000)
+    const disc = 250000 + 2000 * totalXP;
+    let b = Math.floor((-500 + Math.sqrt(disc)) / 1000);
+    if (b < 0) b = 0;
+
+    // XP consumed by complete brackets 0..b-1
+    let xpUsed = b > 0 ? 500 * b * (b + 1) : 0;
+    let level = b * 10;
+
+    // Remaining XP goes into bracket b at cost (b+1)*100 per level
+    const costPerLevel = (b + 1) * 100;
+    const remainingXP = totalXP - xpUsed;
+    const extraLevels = Math.floor(remainingXP / costPerLevel);
+    level += extraLevels;
+
+    // Safety: verify and adjust (handles floating-point edge cases)
+    while (totalXPForLevel(level + 1) <= totalXP) {
       level++;
     }
+
     return level;
   }
 
@@ -98,7 +121,6 @@ const SBT_Calculator = (() => {
 
   /**
    * Calculates badges needed to reach a target level.
-   * "Reach level X" means your profile shows level X.
    * @param {number} currentLevel
    * @param {number} currentXPInLevel - XP progress toward next level
    * @param {number} targetLevel
@@ -127,7 +149,6 @@ const SBT_Calculator = (() => {
 
   /**
    * Calculates badges needed using the user's TOTAL XP directly.
-   * This is the most accurate method since it avoids parsing level + XP-in-level separately.
    * @param {number} totalXP - User's total accumulated XP
    * @param {number} targetLevel - Desired level
    * @returns {{ badgesNeeded: number, xpNeeded: number }}
