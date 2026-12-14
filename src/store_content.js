@@ -98,7 +98,7 @@
     linkOneDriveBtn.addEventListener('click', async () => {
       const stored = await browser.storage.local.get('sbt_onedrive_url');
       const url = prompt(
-        'Paste the shared OneDrive link to your Videojuegos.ods:',
+        'Paste the shared OneDrive link to your .ods file:',
         stored.sbt_onedrive_url || ''
       );
       if (!url) return;

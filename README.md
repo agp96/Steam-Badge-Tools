@@ -1,0 +1,123 @@
+# Steam Badge Tools
+
+A Firefox WebExtension (Manifest V3) providing badge analytics, level/XP calculation, sequential mass badge crafting, booster pack eligibility insights, Steam Trade Matcher (STM) bot card lookup with optional local ArchiSteamFarm (ASF) integration, inventory mass selling with Steam fee calculations, and a compact Steam Store panel for trading card/booster pack prices, Fanatical deals, and `.ods` game library checks.
+
+## Features
+
+### 1. Steam Badges Page (`steamcommunity.com/id/*/badges*`, `steamcommunity.com/profiles/*/badges*`)
+Injects a collapsible **Steam Badge Tools** panel directly on your Steam Badges page:
+- **Full Multi-Page Badge Aggregation**: Automatically fetches all paginated badge pages (`?p=...`) to report total games, total crafted badges, and badges currently ready to craft (supports both English and Spanish Steam UI text).
+- **Level & XP Calculator**:
+  - Uses Steam's 10-level XP bracket formula (`100 XP` per level for 1–10, `200 XP` for 11–20, etc.) and your total XP to show progress to the next level and your projected level after crafting all ready badges.
+  - Includes an interactive **Target Level** calculator showing how many badges (`100 XP` each) and total XP are required, plus the resulting booster drop-rate improvement.
+- **Booster Pack Eligibility & Drop Rate Bonus**:
+  - Fetches your eligible games from Steam's `/my/ajaxgetboostereligibility/` endpoint.
+  - Calculates your level-based booster drop rate bonus (`+20%` per 10 Steam levels).
+  - Provides sortable inline dropdowns (by Name, Level, or Cards) for both ready-to-craft badges and booster-eligible games.
+- **Sequential Mass Crafter**:
+  - Crafts all ready badges via Steam's `/ajaxcraftbadge/` endpoint using your active browser session, with a `1.5s` delay between requests, confirmation modal, live progress bar, per-game status log, and abort support.
+- **ArchiSteamFarm (ASF) IPC & STM Bot Card Finder**:
+  - Connects optionally to a local ArchiSteamFarm IPC instance (default `http://127.0.0.1:1242`, optional `IPCPassword`, configurable bot name) to verify bot status.
+  - Fetches the official ASF STM bot listing (`asf.justarchi.net/Api/Listing/Bots`, filtering for 1:1 normal card trade bots) and scans bot inventories in batches of 5 (`2.5s` delay between requests, respecting HTTP 429 rate limits).
+  - Caches discovered bot inventories locally in `browser.storage.local` and displays direct Steam 1:1 trade offer links for any game in your badge list.
+
+### 2. Steam Inventory Mass Seller (`steamcommunity.com/id/*/inventory*`, `steamcommunity.com/profiles/*/inventory*`)
+Adds a toolbar and a mass-listing workflow to your Steam Inventory:
+- **Selection Mode & Range Selection**: Toggle **Quick Sell / Select Mode** to click items or `Shift+Click` ranges, **Select Visible Marketable**, or **Deselect All**.
+- **On-Demand Market Price Lookup**: Fetches Steam Community Market prices only when opening the **Prepare Sale** modal, queued with an `8s` delay between unique items (`REQUEST_DELAY_MS = 8000`) and automatic fallbacks (`/market/listings`, `/market/itemordershistogram`, `/market/search/render/`) if `/market/priceoverview/` returns HTTP 429.
+- **Accurate Steam Fee Breakdown**: Computes buyer-pays ↔ seller-receives integer-cent math (Steam fee + publisher fee) across Steam wallet currencies.
+- **Batch Listing Modal**:
+  - Edit individual buyer prices, sort by Market Price, filter to `0.03` items, or use **Match Market Price** and **Quick Undercut (-0.01)** adjustments.
+  - Displays total gross/net profit and sells selected items sequentially via `/market/sellitem/` (`1.35s` delay) with live progress, mobile confirmation notices, and cancellation support.
+
+### 3. Steam Store App Pages (`store.steampowered.com/app/*`)
+Injects a compact 3-column bar above the purchase area (`#game_area_purchase`):
+1. **`.ods` Game Library Checker**:
+   - Checks whether you already own the game across multiple platforms by parsing an OpenDocument Spreadsheet (`.ods`) either from a local file upload or a shared OneDrive link (auto-synced every 6 hours).
+   - Normalizes titles, strips edition suffixes/diacritics, expands common acronyms (`GTA`, `COD`, `TESO`, `SWTOR`), and preserves numeric sequel distinctions.
+2. **Trading Cards & Booster Pack Market Info**:
+   - Detects trading card support, fetches the total number of normal trading cards, and looks up the Booster Pack's highest buy order (with lowest sell fallback) via Steam's `/market/actions`, `/market/orderbook`, and `/market/priceoverview/` endpoints, with a direct link to the Steam Market listing.
+3. **Fanatical Price Checker**:
+   - Queries IsThereAnyDeal's Augmented Steam API (`api.augmentedsteam.com/prices/v2`, Fanatical shop ID `6`) with CheapShark + Frankfurter USD→EUR fallback to display current price, original price, discount percentage, historical low/voucher tooltip, and a quick link to Fanatical.
+
+## Installation (Firefox)
+
+Requirements: **Firefox 140.0+** (or **Firefox for Android 142.0+**), as specified in [`manifest.json`](manifest.json).
+
+### Load as a Temporary Add-on (from source)
+1. Clone or download this repository.
+2. Open Firefox and navigate to `about:debugging#/runtime/this-firefox`.
+3. Click **Load Temporary Add-on...**.
+4. Select [`manifest.json`](manifest.json) from the repository root.
+
+### Using `web-ext`
+You can also run or package the extension locally using Mozilla's `web-ext` CLI from the project root:
+```bash
+web-ext run
+web-ext build
+```
+`web-ext build` outputs a `.zip`/`.xpi` package into `web-ext-artifacts/` (note that standard Firefox Release requires add-ons to be signed by AMO unless running Firefox Developer Edition, Nightly, or loading temporarily via `about:debugging`).
+
+## `.ods` Library Spreadsheet Layout
+
+The native `.ods` parser in [`src/ods_parser.js`](src/ods_parser.js) reads `content.xml` directly using the browser's built-in `DecompressionStream` and `DOMParser` (no external libraries). It expects games organized across the following columns:
+
+| Column | Platform(s) |
+| :--- | :--- |
+| **A** (index `0`) | Xbox |
+| **E** (index `4`) | Steam |
+| **I** (index `8`) | Epic Games |
+| **L** (index `11`) | Section-headed: `Rockstar`, `Battle.net`, `Meta`, `EA`, `Ubisoft`, `Amazon` |
+| **P** (index `15`) | Section-headed: `Indiegala` (default), `GOG` |
+
+> **OneDrive Sync Tip**: If OneDrive blocks direct downloads from a standard share link, open the file on OneDrive web, right-click → **Embed**, and paste the `src="..."` URL when linking.
+
+## Project Structure
+
+```text
+.
+├── icons/
+│   ├── icon16.png
+│   ├── icon48.png
+│   └── icon128.png
+├── src/
+│   ├── asf_stm.js            # ASF IPC config modal & STM bot card finder UI
+│   ├── background.js         # Background service (Fanatical, OneDrive/ODS, market orderbook, ASF IPC)
+│   ├── booster.js            # Booster pack eligibility & drop rate bonus helpers
+│   ├── calculator.js         # Steam XP & level bracket math
+│   ├── content.js            # Badges page entry point
+│   ├── crafter.js            # Sequential badge crafting controller
+│   ├── inventory_bridge.js   # MAIN-world bridge for g_ActiveInventory / g_rgWalletInfo / g_sessionID
+│   ├── inventory_content.js  # Inventory selection & mass sell orchestration
+│   ├── inventory_fees.js     # Steam Community Market fee & currency math
+│   ├── inventory_seller.js   # Rate-limited market price fetcher & batch seller
+│   ├── inventory_ui.js       # Inventory toolbar & mass-selling modal UI
+│   ├── ods_parser.js         # Zero-dependency ZIP/content.xml .ods parser & title normalizer
+│   ├── parser.js             # Steam badge pages & booster eligibility DOM/HTML parser
+│   ├── store_content.js      # Steam Store 3-column info panel
+│   ├── styles.css            # Unified Steam-themed UI styles (sbt- prefix)
+│   └── ui.js                 # Badges page panel UI & modals
+├── LICENSE                   # MIT License
+└── manifest.json             # WebExtension Manifest V3 configuration
+```
+
+## Privacy & Permissions
+
+This extension collects **zero telemetry or personal analytics** (`data_collection_permissions.required: ["none"]` in `manifest.json`). All user settings and caches—including your OneDrive link, parsed `.ods` game list, ASF IPC URL/password/bot name, and scanned STM bot index—are stored locally in `browser.storage.local` or `browser.storage.session`.
+
+### Permissions & External Endpoints
+- `storage`: Stores local configuration, parsed `.ods` game map, STM bot cache, and temporary session price caches.
+- `*://steamcommunity.com/*` & `*://store.steampowered.com/app/*`: Reads badge/inventory/store DOM data and interacts with Steam endpoints using your existing browser session.
+- `https://api.augmentedsteam.com/*`, `https://www.cheapshark.com/*`, `https://api.frankfurter.app/*`: Fetches Fanatical deal prices and USD→EUR exchange rates.
+- `https://*.onedrive.live.com/*`, `https://onedrive.live.com/*`, `https://*.1drv.com/*`, `https://*.1drv.ms/*`, `https://1drv.ms/*`, `https://*.sharepoint.com/*`, `https://api.onedrive.com/*`: Downloads your user-provided `.ods` file from OneDrive when configured.
+- `https://asf.justarchi.net/*`: Retrieves the public ASF STM trading bot directory.
+- `http://127.0.0.1/*`, `http://localhost/*`: Communicates with your optional local ArchiSteamFarm IPC server.
+
+## Regional Defaults
+
+- Store price checks (Fanatical via Augmented Steam ITAD) and fallback market overview lookups default to the `ES` region and `EUR` (`€`) formatting when wallet currency is unavailable.
+- Steam inventory mass selling automatically reads your active Steam wallet currency and country code via `g_rgWalletInfo` and `g_strCountryCode`.
+
+## License
+
+Released under the [MIT License](LICENSE).

@@ -1,0 +1,33 @@
+# OS generated files
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Editors & IDEs
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Personal spreadsheets & local data
+*.ods
+*.xlsx
+*.xls
+*.csv
+
+# Environment & credentials
+.env
+.env.*
+*.pem
+*.key
+
+# Build artifacts & packaged extensions
+web-ext-artifacts/
+*.xpi
+*.zip
+
+# Dependencies & logs
+node_modules/
+*.log
+*.tmp
+*.bak
