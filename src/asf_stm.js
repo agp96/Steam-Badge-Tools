@@ -12,9 +12,10 @@ const SBT_ASF = (() => {
   const el = SBT_Utils.el;
   const BOT_CACHE_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
   const BOT_REQUEST_DELAY_MS = 2500;
-  const MAX_INVENTORY_PAGES_PER_BOT = 3;
+  const MAX_INVENTORY_PAGES_PER_BOT = 5;
 
   let _selectEl = null;
+  let _resultsBoxEl = null;
 
   function buildAsfRow(badges) {
     const container = el('div', 'sbt-asf-container');
@@ -29,8 +30,9 @@ const SBT_ASF = (() => {
     populateSelect(select, badges);
     row.appendChild(select);
 
-    const scanBtn = el('button', 'sbt-btn sbt-btn-primary', '🤖 Search STM Bots');
+    const scanBtn = el('button', 'sbt-btn sbt-btn-primary', '🤖 Search / Scan +5 Bots');
     const resultsBox = el('div', 'sbt-dropdown');
+    _resultsBoxEl = resultsBox;
 
     select.addEventListener('change', async () => {
       const appId = select.value;
@@ -137,7 +139,7 @@ const SBT_ASF = (() => {
 
     while (page < MAX_INVENTORY_PAGES_PER_BOT) {
       page++;
-      let invUrl = 'https://steamcommunity.com/inventory/' + steamId + '/753/6?l=english&count=2000';
+      let invUrl = 'https://steamcommunity.com/inventory/' + steamId + '/753/6?l=english&count=500';
       if (startAssetId) {
         invUrl += '&start_assetid=' + encodeURIComponent(startAssetId);
       }
@@ -208,7 +210,7 @@ const SBT_ASF = (() => {
     for (const bot of botsList) {
       const steamId = String(bot.SteamID || '');
       const scannedAt = botIndex.scannedBots[steamId] || 0;
-      if (!steamId || (scannedAt > 0 && now - scannedAt < BOT_CACHE_TTL_MS)) {
+      if (!/^\d+$/.test(steamId) || (scannedAt > 0 && now - scannedAt < BOT_CACHE_TTL_MS)) {
         continue;
       }
       botsToScan.push(bot);
@@ -336,6 +338,17 @@ const SBT_ASF = (() => {
     container.appendChild(list);
   }
 
+  function createModalField(labelText, type, placeholder, value, marginBottom = '8px') {
+    const label = el('div', 'sbt-calc-label', labelText);
+    const input = el('input', 'sbt-calc-input');
+    if (type) input.type = type;
+    input.style.width = '100%';
+    input.style.marginBottom = marginBottom;
+    input.placeholder = placeholder;
+    input.value = value;
+    return { label, input };
+  }
+
   async function openAsfConfigModal(statusBtn) {
     if (document.querySelector('.sbt-asf-modal')) return;
 
@@ -352,33 +365,19 @@ const SBT_ASF = (() => {
     modal.appendChild(el('div', 'sbt-modal-title', '⚙️ Configure ArchiSteamFarm (Local)'));
     modal.appendChild(el('div', 'sbt-modal-text', 'Data is stored exclusively in your browser\'s local storage.'));
 
-    const urlLabel = el('div', 'sbt-calc-label', 'ASF IPC URL:');
-    const urlInput = el('input', 'sbt-calc-input');
-    urlInput.style.width = '100%';
-    urlInput.style.marginBottom = '8px';
-    urlInput.placeholder = 'http://127.0.0.1:1242';
-    urlInput.value = cfg.ipcUrl || '';
-
-    const passLabel = el('div', 'sbt-calc-label', 'IPC Password (optional):');
-    const passInput = el('input', 'sbt-calc-input');
-    passInput.type = 'password';
-    passInput.style.width = '100%';
-    passInput.style.marginBottom = '8px';
-    passInput.placeholder = 'Leave empty if not using IPCPassword';
-    passInput.value = cfg.ipcPassword || '';
-
-    const botLabel = el('div', 'sbt-calc-label', 'ASF Bot Name:');
-    const botInput = el('input', 'sbt-calc-input');
-    botInput.style.width = '100%';
-    botInput.style.marginBottom = '12px';
-    botInput.placeholder = 'ASF';
-    botInput.value = cfg.botName || 'ASF';
+    const urlField = createModalField('ASF IPC URL:', '', 'http://127.0.0.1:1242', cfg.ipcUrl || '');
+    const passField = createModalField('IPC Password (optional):', 'password', 'Leave empty if not using IPCPassword', cfg.ipcPassword || '');
+    const botField = createModalField('ASF Bot Name:', '', 'ASF', cfg.botName || 'ASF', '12px');
 
     const clearCacheBtn = el('button', 'sbt-btn sbt-btn-cancel', '🗑️ Clear STM Bot Cache');
     clearCacheBtn.style.marginBottom = '12px';
     clearCacheBtn.addEventListener('click', async () => {
       await browser.storage.local.remove('sbt_bot_cards_index');
       clearCacheBtn.textContent = '✓ Bot cache cleared';
+      if (_resultsBoxEl) {
+        _resultsBoxEl.textContent = '';
+        _resultsBoxEl.classList.remove('sbt-open');
+      }
     });
 
     const actions = el('div', 'sbt-modal-actions');
@@ -389,9 +388,9 @@ const SBT_ASF = (() => {
     saveBtn.addEventListener('click', async () => {
       await browser.storage.local.set({
         sbt_asf_config: {
-          ipcUrl: urlInput.value.trim(),
-          ipcPassword: passInput.value.trim(),
-          botName: botInput.value.trim() || 'ASF'
+          ipcUrl: urlField.input.value.trim(),
+          ipcPassword: passField.input.value.trim(),
+          botName: botField.input.value.trim() || 'ASF'
         }
       });
       await updateAsfButtonState(statusBtn);
@@ -399,7 +398,12 @@ const SBT_ASF = (() => {
     });
 
     actions.append(cancelBtn, saveBtn);
-    modal.append(urlLabel, urlInput, passLabel, passInput, botLabel, botInput, clearCacheBtn, actions);
+    modal.append(
+      urlField.label, urlField.input,
+      passField.label, passField.input,
+      botField.label, botField.input,
+      clearCacheBtn, actions
+    );
     overlay.appendChild(modal);
     document.body.appendChild(overlay);
   }

@@ -246,7 +246,7 @@ const SBT_Parser = (() => {
     // Fallback: try to compute from level + progress
     const level = parseUserLevel();
     if (level > 0) {
-      const xpProgress = parseXPProgress();
+      const xpProgress = parseXPProgress(level);
       const total = SBT_Calculator.totalXPForLevel(level) + xpProgress.currentXP;
       return total;
     }
@@ -254,40 +254,39 @@ const SBT_Parser = (() => {
     return 0;
   }
 
+  function applyRemainingXpMatch(result, remainingRaw, level) {
+    const xpRemaining = parseInt(String(remainingRaw).replace(/[.,]/g, ''), 10);
+    if (isNaN(xpRemaining)) return false;
+    const costOfCurrentLevel = SBT_Calculator.getXPForLevel(level + 1);
+    result.neededXP = costOfCurrentLevel;
+    result.currentXP = Math.max(0, costOfCurrentLevel - xpRemaining);
+    result.progress = result.neededXP > 0 ? result.currentXP / result.neededXP : 0;
+    return true;
+  }
+
   /**
    * Extracts current XP progress within the current level.
    * Supports English and Spanish formats.
+   * @param {number} [knownLevel]
    * @returns {{ currentXP: number, neededXP: number, progress: number }}
    */
-  function parseXPProgress() {
+  function parseXPProgress(knownLevel) {
     const result = { currentXP: 0, neededXP: 100, progress: 0 };
-    const level = parseUserLevel();
+    const level = typeof knownLevel === 'number' && knownLevel > 0 ? knownLevel : parseUserLevel();
 
     const xpBlock = document.querySelector('.profile_xp_block');
     const xpText = (xpBlock && xpBlock.textContent) || document.body.textContent || '';
 
     // Strategy 1a: English "XXX XP remaining to reach Level YYY"
     const remainingMatchEN = xpText.match(/(\d[\d,]*)\s*XP\s+remaining\s+to\s+reach\s+Level\s+(\d+)/i);
-    if (remainingMatchEN) {
-      const xpRemaining = parseInt(remainingMatchEN[1].replace(/,/g, ''), 10);
-      const costOfCurrentLevel = SBT_Calculator.getXPForLevel(level + 1);
-      result.neededXP = costOfCurrentLevel;
-      result.currentXP = costOfCurrentLevel - xpRemaining;
-      if (result.currentXP < 0) result.currentXP = 0;
-      result.progress = result.neededXP > 0 ? result.currentXP / result.neededXP : 0;
+    if (remainingMatchEN && applyRemainingXpMatch(result, remainingMatchEN[1], level)) {
       return result;
     }
 
     // Strategy 1b: Spanish "XXX XP restantes para alcanzar el nivel YYY"
-    // Note: Spanish uses . as thousands separator (e.g. "51.210 XP")
-    const remainingMatchES = xpText.match(/([\d.]+)\s*XP\s+restantes?\s+para\s+alcanzar\s+e?l?\s*nivel\s+(\d+)/i);
-    if (remainingMatchES) {
-      const xpRemaining = parseInt(remainingMatchES[1].replace(/\./g, ''), 10);
-      const costOfCurrentLevel = SBT_Calculator.getXPForLevel(level + 1);
-      result.neededXP = costOfCurrentLevel;
-      result.currentXP = costOfCurrentLevel - xpRemaining;
-      if (result.currentXP < 0) result.currentXP = 0;
-      result.progress = result.neededXP > 0 ? result.currentXP / result.neededXP : 0;
+    // Spanish uses . (and sometimes ,) as thousands separator
+    const remainingMatchES = xpText.match(/([\d.,]+)\s*XP\s+restantes?\s+para\s+alcanzar\s+e?l?\s*nivel\s+(\d+)/i);
+    if (remainingMatchES && applyRemainingXpMatch(result, remainingMatchES[1], level)) {
       return result;
     }
 
@@ -450,7 +449,7 @@ const SBT_Parser = (() => {
    */
   function parseUserId() {
     const url = window.location.href;
-    const customMatch = url.match(/\/id\/([^/]+)\/badges/);
+    const customMatch = url.match(/\/id\/([^/?#]+)\/badges/);
     if (customMatch) return { type: 'customurl', id: customMatch[1] };
     const profileMatch = url.match(/\/profiles\/(\d+)\/badges/);
     if (profileMatch) return { type: 'steamid64', id: profileMatch[1] };
@@ -490,30 +489,35 @@ const SBT_Parser = (() => {
     return Boolean(document.querySelector('.badge_craft_button'));
   }
 
+  function extractMaxPageNumber(doc, selector) {
+    const pageLinks = doc.querySelectorAll(selector);
+    let maxPage = 1;
+    pageLinks.forEach((link) => {
+      const num = parseInt(link.textContent.trim(), 10);
+      if (!isNaN(num) && num > maxPage) maxPage = num;
+      const href = link.getAttribute('href') || '';
+      const pMatch = href.match(/[?&]p=(\d+)/);
+      if (pMatch) {
+        const pNum = parseInt(pMatch[1], 10);
+        if (!isNaN(pNum) && pNum > maxPage) maxPage = pNum;
+      }
+    });
+    return maxPage;
+  }
+
   /**
    * Detects the current page number.
    * @returns {{ currentPage: number, totalPages: number }}
    */
   function parsePagination() {
-    const result = { currentPage: 1, totalPages: 1 };
-    const pageLinks = document.querySelectorAll('.pageLinks a.pagelink, .pagebtn');
-    if (pageLinks.length > 0) {
-      const activePage = document.querySelector('.pageLinks .active, .pageLinks span.pagebtn:not(a)');
-      if (activePage) {
-        const num = parseInt(activePage.textContent.trim(), 10);
-        if (!isNaN(num)) result.currentPage = num;
-      }
-      pageLinks.forEach(link => {
-        const num = parseInt(link.textContent.trim(), 10);
-        if (!isNaN(num) && num > result.totalPages) result.totalPages = num;
-        // Also check href for ?p=N to find higher page numbers
-        const href = link.getAttribute('href') || '';
-        const pMatch = href.match(/[?&]p=(\d+)/);
-        if (pMatch) {
-          const pNum = parseInt(pMatch[1], 10);
-          if (!isNaN(pNum) && pNum > result.totalPages) result.totalPages = pNum;
-        }
-      });
+    const result = {
+      currentPage: 1,
+      totalPages: extractMaxPageNumber(document, '.pageLinks a.pagelink, .pagebtn')
+    };
+    const activePage = document.querySelector('.pageLinks .active, .pageLinks span.pagebtn:not(a)');
+    if (activePage) {
+      const num = parseInt(activePage.textContent.trim(), 10);
+      if (!isNaN(num)) result.currentPage = num;
     }
     const urlParams = new URLSearchParams(window.location.search);
     const pParam = urlParams.get('p');
@@ -530,20 +534,7 @@ const SBT_Parser = (() => {
    * @returns {number}
    */
   function detectTotalPages(doc) {
-    const pageLinks = doc.querySelectorAll('.pageLinks a.pagelink');
-    let maxPage = 1;
-    pageLinks.forEach(link => {
-      const num = parseInt(link.textContent.trim(), 10);
-      if (!isNaN(num) && num > maxPage) maxPage = num;
-      // Also check href for ?p=N
-      const href = link.getAttribute('href') || '';
-      const pMatch = href.match(/[?&]p=(\d+)/);
-      if (pMatch) {
-        const pNum = parseInt(pMatch[1], 10);
-        if (!isNaN(pNum) && pNum > maxPage) maxPage = pNum;
-      }
-    });
-    return maxPage;
+    return extractMaxPageNumber(doc, '.pageLinks a.pagelink');
   }
 
   /**
@@ -589,8 +580,7 @@ const SBT_Parser = (() => {
 
     if (onProgress) onProgress(pagesProcessed, totalPages);
 
-    // Fetch all other pages in bounded parallel batches
-    let nextPage = 1;
+    // Fetch all other pages in bounded parallel waves (re-checking if totalPages grows)
     async function fetchSinglePage(p) {
       try {
         const response = await fetch(baseUrl + '?p=' + p, {
@@ -617,20 +607,31 @@ const SBT_Parser = (() => {
       }
     }
 
-    async function worker() {
-      while (nextPage <= totalPages) {
-        const p = nextPage++;
-        if (fetchedPages.has(p)) continue;
-        fetchedPages.add(p);
-        await fetchSinglePage(p);
+    while (true) {
+      const pendingPages = [];
+      for (let p = 1; p <= totalPages; p++) {
+        if (!fetchedPages.has(p)) {
+          fetchedPages.add(p);
+          pendingPages.push(p);
+        }
       }
-    }
+      if (pendingPages.length === 0) break;
 
-    const workers = [];
-    for (let i = 0; i < BADGE_FETCH_CONCURRENCY; i++) {
-      workers.push(worker());
+      let cursor = 0;
+      async function worker() {
+        while (cursor < pendingPages.length) {
+          const p = pendingPages[cursor++];
+          await fetchSinglePage(p);
+        }
+      }
+
+      const workers = [];
+      const count = Math.min(BADGE_FETCH_CONCURRENCY, pendingPages.length);
+      for (let i = 0; i < count; i++) {
+        workers.push(worker());
+      }
+      await Promise.all(workers);
     }
-    await Promise.all(workers);
 
     return allBadges;
   }

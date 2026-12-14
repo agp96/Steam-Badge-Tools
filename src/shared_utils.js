@@ -504,6 +504,133 @@ const SBT_Utils = (() => {
     }
   }
 
+  function makeMarketSessionCacheKey(country, currency, appId, marketHashName) {
+    return String(country || 'ES').toUpperCase()
+      + '_' + String(Number(currency) || 3)
+      + '_' + String(appId)
+      + '_' + String(marketHashName);
+  }
+
+  async function getMarketSessionCache(keys) {
+    if (!Array.isArray(keys) || keys.length === 0) return {};
+    if (typeof browser === 'undefined' || !browser.runtime || !browser.runtime.sendMessage) {
+      return {};
+    }
+    try {
+      const resp = await browser.runtime.sendMessage({
+        action: 'SBT_GET_GAMECARD_PRICES_CACHE',
+        keys
+      });
+      return (resp && resp.success && resp.prices) ? resp.prices : {};
+    } catch (e) {
+      return {};
+    }
+  }
+
+  function saveMarketSessionCache(key, data, ttlMs) {
+    if (!key || !data || typeof ttlMs !== 'number' || ttlMs <= 0) return;
+    if (typeof browser === 'undefined' || !browser.runtime || !browser.runtime.sendMessage) {
+      return;
+    }
+    browser.runtime.sendMessage({
+      action: 'SBT_SET_GAMECARD_PRICE_CACHE',
+      key,
+      data,
+      ttlMs
+    }).catch(() => {});
+  }
+
+  async function fetchUnifiedMarketPrice({
+    appId = 753,
+    marketHashName,
+    country = 'ES',
+    language = 'english',
+    expectedCurrency = 3,
+    loggedIn = true,
+    credentials = 'include',
+    rateLimitRetryDelayMs = 2500
+  }) {
+    let backupOrderbook = null;
+    const ob = await fetchMarketOrderbook(appId, marketHashName, expectedCurrency, credentials);
+
+    if (ob.rateLimited) {
+      if (rateLimitRetryDelayMs > 0) {
+        await delay(rateLimitRetryDelayMs);
+      }
+      const poAfter429 = await fetchPriceOverview(appId, marketHashName, country, expectedCurrency, credentials);
+      if (poAfter429.result) {
+        return { ...poAfter429.result, orderbookRateLimited: true };
+      }
+      return {
+        status: 'rate_limited',
+        lowestSellCents: 0,
+        medianPriceCents: 0,
+        highestBuyCents: 0,
+        currency: expectedCurrency,
+        source: 'rate_limited',
+        orderbookRateLimited: true
+      };
+    }
+
+    if (ob.result) {
+      const currencyMismatchLoggedOut = !loggedIn
+        && expectedCurrency
+        && ob.rawCurrency
+        && ob.rawCurrency !== expectedCurrency;
+
+      if (!currencyMismatchLoggedOut) {
+        return ob.result;
+      }
+      backupOrderbook = ob.result;
+    }
+
+    const po = await fetchPriceOverview(appId, marketHashName, country, expectedCurrency, credentials);
+    if (po.rateLimited) {
+      return backupOrderbook || {
+        status: 'rate_limited',
+        lowestSellCents: 0,
+        medianPriceCents: 0,
+        highestBuyCents: 0,
+        currency: expectedCurrency,
+        source: 'rate_limited'
+      };
+    }
+    if (po.result && (po.result.status === 'no_listings' || po.result.lowestSellCents > 0 || po.result.medianPriceCents > 0)) {
+      return po.result;
+    }
+
+    const listing = await fetchListingPriceFallback(
+      appId,
+      marketHashName,
+      country,
+      language,
+      expectedCurrency,
+      credentials
+    );
+    if (listing.rateLimited) {
+      return backupOrderbook || {
+        status: 'rate_limited',
+        lowestSellCents: 0,
+        medianPriceCents: 0,
+        highestBuyCents: 0,
+        currency: expectedCurrency,
+        source: 'rate_limited'
+      };
+    }
+    if (listing.result) {
+      return listing.result;
+    }
+
+    return backupOrderbook || {
+      status: 'error',
+      lowestSellCents: 0,
+      medianPriceCents: 0,
+      highestBuyCents: 0,
+      currency: expectedCurrency,
+      source: 'error'
+    };
+  }
+
   return {
     CURRENCY_SYMBOLS,
     DEFAULT_CURRENCY_SYMBOL,
@@ -525,6 +652,10 @@ const SBT_Utils = (() => {
     fetchMarketOrderbook,
     fetchPriceOverview,
     extractItemNameIdFromHtml,
-    fetchListingPriceFallback
+    fetchListingPriceFallback,
+    makeMarketSessionCacheKey,
+    getMarketSessionCache,
+    saveMarketSessionCache,
+    fetchUnifiedMarketPrice
   };
 })();

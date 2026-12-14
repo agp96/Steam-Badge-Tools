@@ -15,6 +15,9 @@
   --sbt-text-muted: #8f98a0;
   --sbt-green: #5ba32b;
   --sbt-green-hover: #6cc037;
+  --sbt-price: #a4d007;
+  --sbt-price-hover: #beee11;
+  --sbt-error: #ff6b6b;
   --sbt-red: #c43b31;
   --sbt-border: #3d5c6e;
   --sbt-radius: 3px;
@@ -759,7 +762,7 @@
 }
 
 .sbt-net-cell {
-  color: #a4d007;
+  color: var(--sbt-price);
   font-weight: 600;
   font-size: 12px;
 }
@@ -775,7 +778,7 @@
 }
 
 .sbt-status-error {
-  color: #ff6b6b !important;
+  color: var(--sbt-error) !important;
   font-weight: 500;
 }
 
@@ -803,33 +806,10 @@
 }
 
 .sbt-summary-highlight {
-  color: #a4d007;
+  color: var(--sbt-price);
   font-weight: 700;
   font-size: 13px;
 }
-
-
-
-/* Price Badge on Item Holder */
-.sbt-item-price-badge {
-  position: absolute;
-  bottom: 3px;
-  right: 3px;
-  background: rgba(16, 24, 34, 0.92);
-  color: #a4d007;
-  border: 1px solid #3d5c6e;
-  border-radius: 2px;
-  padding: 1px 4px;
-  font-size: 10px;
-  font-weight: 600;
-  line-height: 12px;
-  z-index: 12;
-  pointer-events: none;
-  box-shadow: 0 1px 3px rgba(0,0,0,0.5);
-  font-family: var(--sbt-font);
-}
-
-
 
 .sbt-adjust-separator {
   color: var(--sbt-border);
@@ -918,7 +898,7 @@
 }
 
 .sbt-status-owned {
-  color: #a4d007 !important;
+  color: var(--sbt-price) !important;
 }
 
 .sbt-status-not-owned {
@@ -1012,13 +992,13 @@
 }
 
 .sbt-booster-price-link {
-  color: #a4d007;
+  color: var(--sbt-price);
   font-weight: 700;
   text-decoration: underline;
 }
 
 .sbt-booster-price-link:hover {
-  color: #beee11;
+  color: var(--sbt-price-hover);
 }
 
 @media (max-width: 700px) {
@@ -1070,48 +1050,8 @@
 }
 
 .sbt-gc-summary-total {
-  color: #a4d007;
+  color: var(--sbt-price);
   font-weight: 700;
-}
-
-.badge_card_set_card.unowned {
-  position: relative;
-}
-
-.sbt-gc-grid-badge {
-  position: absolute;
-  top: 6px;
-  right: 6px;
-  background: rgba(16, 24, 34, 0.92);
-  color: #a4d007;
-  border: 1px solid #3d5c6e;
-  border-radius: 2px;
-  padding: 2px 6px;
-  font-size: 11px;
-  font-weight: 700;
-  line-height: 13px;
-  z-index: 12;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.65);
-  font-family: var(--sbt-font);
-  text-decoration: none !important;
-  pointer-events: auto;
-  transition: border-color 0.15s ease, color 0.15s ease;
-}
-
-.sbt-gc-grid-badge:hover {
-  border-color: var(--sbt-accent);
-  color: #beee11;
-}
-
-.sbt-gc-grid-badge.sbt-gc-loading,
-.sbt-gc-grid-badge.sbt-gc-muted {
-  color: var(--sbt-text-muted);
-  font-weight: 600;
-}
-
-.sbt-gc-grid-badge.sbt-gc-error {
-  color: #ff6b6b;
-  border-color: rgba(196, 59, 49, 0.7);
 }
 
 .sbt-gc-collect-price {
@@ -1132,13 +1072,13 @@
 }
 
 .sbt-gc-price-val {
-  color: #a4d007;
+  color: var(--sbt-price);
   font-weight: 700;
   text-decoration: none;
 }
 
 .sbt-gc-price-val:hover {
-  color: #beee11;
+  color: var(--sbt-price-hover);
   text-decoration: underline;
 }
 
@@ -1153,5 +1093,5 @@
 }
 
 .sbt-gc-price-error {
-  color: #ff6b6b;
+  color: var(--sbt-error);
 }

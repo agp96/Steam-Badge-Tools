@@ -93,7 +93,8 @@
     const targetState = forceState !== null ? forceState : !isSelected;
 
     if (targetState) {
-      const itemSnapshot = _itemDictByAssetId.get(info.assetid) || {
+      const existingItem = _itemDictByAssetId.get(info.assetid);
+      const itemSnapshot = existingItem || {
         assetid: info.assetid,
         appid: info.appid,
         contextid: info.contextid,
@@ -104,6 +105,9 @@
       };
       _selectedItemsMap.set(info.assetid, itemSnapshot);
       holder.classList.add('sbt-item-selected');
+      if (!existingItem) {
+        syncInventoryData();
+      }
     } else {
       _selectedItemsMap.delete(info.assetid);
       holder.classList.remove('sbt-item-selected');
@@ -224,13 +228,15 @@
       }
     }
 
-    const currency = _bridgeData.walletInfo?.wallet_currency || 3;
-    const country = _bridgeData.country || 'ES';
+    const country = _bridgeData.country || _bridgeData.walletInfo?.wallet_country || 'ES';
+    const currency = _bridgeData.walletInfo?.wallet_currency || SBT_Utils.inferCurrencyFromCountry(country);
     const language = _bridgeData.language || 'english';
+    const targets = Array.from(uniqueTargets.values());
 
     (async () => {
-      for (const target of uniqueTargets.values()) {
+      for (let i = 0; i < targets.length; i++) {
         if (modalAborted) break;
+        const target = targets[i];
 
         const priceData = await SBT_PriceFetcher.fetchPrice(
           target.appid,
@@ -244,6 +250,22 @@
 
         if (priceData && modalController) {
           modalController.setRowPriceData(target.appid, target.marketHashName, priceData);
+        }
+
+        if (priceData && priceData.status === 'rate_limited') {
+          modalAborted = true;
+          SBT_PriceFetcher.abortFetching();
+          for (let j = i + 1; j < targets.length; j++) {
+            const rem = targets[j];
+            if (modalController) {
+              modalController.setRowPriceData(rem.appid, rem.marketHashName, {
+                status: 'rate_limited',
+                lowestPriceCents: 0,
+                medianPriceCents: 0
+              });
+            }
+          }
+          break;
         }
       }
     })();
@@ -312,6 +334,7 @@
       if (!document.querySelector('.sbt-inv-toolbar')) {
         initToolbar();
       }
+      syncInventoryData();
     });
 
     const targetNode = document.querySelector('#inventories') || document.body;

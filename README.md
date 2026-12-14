@@ -22,7 +22,7 @@ Injects a collapsible **Steam Badge Tools** panel directly on your Steam Badges 
   - Caches discovered bot inventories locally in `browser.storage.local` (24-hour per-bot refresh TTL) and displays direct Steam 1:1 trade offer links for any game in your badge list.
 
 ### 2. Steam Gamecards Pages (`steamcommunity.com/id/*/gamecards/*`, `steamcommunity.com/profiles/*/gamecards/*`, `steamcommunity.com/my/gamecards/*`)
-Displays the lowest active sell price for each missing (unowned) trading card directly on the card grid and in the cards-to-collect list:
+Displays the lowest active sell price for each missing (unowned) trading card directly in the cards-to-collect list:
 - **Orderbook-First Price Lookup**: Queries Steam's `/market/orderbook` endpoint using your active session (with `/market/priceoverview/` and listing histogram fallbacks) to show each missing card's lowest sell price, quantity available at that price, and total active listings.
 - **Estimated Missing Set Total**: Aggregates the lowest sell prices of all missing cards into a summary bar with session caching (`10m` TTL) and a manual refresh button.
 

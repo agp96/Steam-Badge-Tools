@@ -13,8 +13,11 @@ const FANATICAL_CACHE_TTL_MS = 60 * 60 * 1000; // 1 hour
 const FX_CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
 const DEFAULT_USD_TO_EUR = 0.92;
 const ODS_SYNC_INTERVAL_MS = 6 * 60 * 60 * 1000; // Auto-sync Drive every 6 hours
+const ODS_SYNC_RETRY_COOLDOWN_MS = 5 * 60 * 1000; // Cooldown after failed background sync
 
 let _activeSyncPromise = null;
+let _lastSyncFailUrl = '';
+let _lastSyncFailAt = 0;
 
 browser.runtime.onMessage.addListener((message) => {
   if (!message || !message.action) return;
@@ -120,6 +123,9 @@ async function handleSyncDriveUrl(rawUrl) {
     sbt_onedrive_last_sync: Date.now()
   });
 
+  _lastSyncFailUrl = '';
+  _lastSyncFailAt = 0;
+
   return { success: true, totalGames: parsedLib.uniqueGames };
 }
 
@@ -137,7 +143,7 @@ async function fetchZipBuffer(url) {
 }
 
 function extractGoogleDriveFileId(parsedUrl) {
-  const pathMatch = parsedUrl.pathname.match(/\/file\/d\/([a-zA-Z0-9_-]+)/);
+  const pathMatch = parsedUrl.pathname.match(/\/file\/(?:u\/\d+\/)?d\/([a-zA-Z0-9_-]+)/);
   if (pathMatch && pathMatch[1]) return pathMatch[1];
 
   const paramId = parsedUrl.searchParams.get('id');
@@ -146,9 +152,16 @@ function extractGoogleDriveFileId(parsedUrl) {
   return null;
 }
 
-function extractGoogleSheetId(parsedUrl) {
-  const match = parsedUrl.pathname.match(/\/spreadsheets\/d\/([a-zA-Z0-9_-]+)/);
-  return match && match[1] ? match[1] : null;
+function extractGoogleSheetExportUrl(parsedUrl) {
+  const pubMatch = parsedUrl.pathname.match(/\/spreadsheets\/(?:u\/\d+\/)?d\/e\/([a-zA-Z0-9_-]+)/);
+  if (pubMatch && pubMatch[1]) {
+    return 'https://docs.google.com/spreadsheets/d/e/' + encodeURIComponent(pubMatch[1]) + '/pub?output=ods';
+  }
+  const match = parsedUrl.pathname.match(/\/spreadsheets\/(?:u\/\d+\/)?d\/([a-zA-Z0-9_-]+)/);
+  if (match && match[1]) {
+    return 'https://docs.google.com/spreadsheets/d/' + encodeURIComponent(match[1]) + '/export?format=ods';
+  }
+  return null;
 }
 
 async function downloadCloudOdsFile(shareUrl) {
@@ -166,9 +179,8 @@ async function downloadCloudOdsFile(shareUrl) {
 
   // 1. Google Sheets (export directly as .ods)
   if (host === 'docs.google.com') {
-    const sheetId = extractGoogleSheetId(parsedUrl);
-    if (sheetId) {
-      const exportUrl = 'https://docs.google.com/spreadsheets/d/' + encodeURIComponent(sheetId) + '/export?format=ods';
+    const exportUrl = extractGoogleSheetExportUrl(parsedUrl);
+    if (exportUrl) {
       const buf = await fetchZipBuffer(exportUrl);
       if (buf) return buf;
       throw new Error("Google Sheets did not return a valid .ods file. Ensure sharing is set to 'Anyone with the link'.");
@@ -233,7 +245,8 @@ async function handleCheckOdsGame(rawTitle) {
   const driveUrl = stored.sbt_drive_url || stored.sbt_onedrive_url;
   const lastSync = stored.sbt_drive_last_sync || stored.sbt_onedrive_last_sync || 0;
 
-  if (driveUrl && (!lib || (Date.now() - lastSync > ODS_SYNC_INTERVAL_MS))) {
+  const inFailCooldown = driveUrl === _lastSyncFailUrl && (Date.now() - _lastSyncFailAt < ODS_SYNC_RETRY_COOLDOWN_MS);
+  if (driveUrl && !inFailCooldown && (!lib || (Date.now() - lastSync > ODS_SYNC_INTERVAL_MS))) {
     try {
       if (!_activeSyncPromise) {
         _activeSyncPromise = handleSyncDriveUrl(driveUrl).finally(() => {
@@ -245,7 +258,10 @@ async function handleCheckOdsGame(rawTitle) {
         const refreshed = await browser.storage.local.get('sbt_ods_library');
         lib = refreshed.sbt_ods_library;
       }
-    } catch (e) { /* ignore transient background sync failure */ }
+    } catch (e) {
+      _lastSyncFailUrl = driveUrl;
+      _lastSyncFailAt = Date.now();
+    }
   }
 
   if (!lib || !lib.gamesMap) {
@@ -277,26 +293,40 @@ async function handleCheckOdsGame(rawTitle) {
 // Fanatical Deals (ITAD + CheapShark Fallback)
 // ──────────────────────────────────────────────
 
+async function readSessionTtlEntry(key) {
+  if (!browser.storage || !browser.storage.session) return null;
+  try {
+    const cached = await browser.storage.session.get(key);
+    const entry = cached[key];
+    if (entry && (!entry.expiresAt || Date.now() < entry.expiresAt)) {
+      return entry;
+    }
+  } catch (e) { /* ignore */ }
+  return null;
+}
+
+async function writeSessionTtlEntry(key, payload, ttlMs) {
+  if (!browser.storage || !browser.storage.session) return;
+  try {
+    await browser.storage.session.set({
+      [key]: { ...payload, expiresAt: Date.now() + ttlMs }
+    });
+  } catch (e) { /* ignore */ }
+}
+
 async function getUsdToEurRate() {
   const rateKey = 'sbt_usd_eur_rate_v2';
+  const entry = await readSessionTtlEntry(rateKey);
+  if (entry && entry.rate) {
+    return entry.rate;
+  }
   try {
-    if (browser.storage && browser.storage.session) {
-      const cached = await browser.storage.session.get(rateKey);
-      const entry = cached[rateKey];
-      if (entry && entry.rate && (!entry.expiresAt || Date.now() < entry.expiresAt)) {
-        return entry.rate;
-      }
-    }
     const resp = await fetch('https://api.frankfurter.app/latest?from=USD&to=EUR');
     if (resp.ok) {
       const data = await resp.json();
       const rate = data && data.rates && data.rates.EUR;
       if (rate) {
-        if (browser.storage && browser.storage.session) {
-          await browser.storage.session.set({
-            [rateKey]: { rate, expiresAt: Date.now() + FX_CACHE_TTL_MS }
-          });
-        }
+        await writeSessionTtlEntry(rateKey, { rate }, FX_CACHE_TTL_MS);
         return rate;
       }
     }
@@ -312,18 +342,10 @@ function buildFanaticalSearchUrl(gameName) {
 
 async function formatItadPrice(priceObj, targetCurrency = 3) {
   if (!priceObj || typeof priceObj.amount !== 'number' || priceObj.amount < 0) return null;
-  if (priceObj.currency === 'EUR') {
-    return SBT_Utils.formatPriceMinorUnits(Math.round(priceObj.amount * 100), 3);
-  }
-  if (priceObj.currency === 'USD') {
-    if (Number(targetCurrency) === 3) {
-      const rate = await getUsdToEurRate();
-      return SBT_Utils.formatPriceMinorUnits(Math.round(priceObj.amount * rate * 100), 3);
-    }
-    return SBT_Utils.formatPriceMinorUnits(Math.round(priceObj.amount * 100), 1);
-  }
-  if (priceObj.currency === 'GBP') {
-    return SBT_Utils.formatPriceMinorUnits(Math.round(priceObj.amount * 100), 2);
+  const currencyMap = { EUR: 3, USD: 1, GBP: 2 };
+  const sourceCurrency = currencyMap[priceObj.currency];
+  if (sourceCurrency) {
+    return formatAmountForTarget(Math.round(priceObj.amount * 100), sourceCurrency, targetCurrency, true);
   }
   return priceObj.amount.toFixed(2).replace('.', ',') + ' ' + (priceObj.currency || '');
 }
@@ -378,15 +400,10 @@ async function handleFanaticalPriceRequest({ appId, cleanTitle, country = ITAD_D
   const targetCurrency = Number(currency) || SBT_Utils.inferCurrencyFromCountry(safeCountry);
   const cacheKey = 'sbt_fanatical_v4_' + safeCountry + '_' + targetCurrency + '_' + (appId || (cleanTitle || '').toLowerCase());
 
-  try {
-    if (browser.storage && browser.storage.session) {
-      const cached = await browser.storage.session.get(cacheKey);
-      const entry = cached[cacheKey];
-      if (entry && entry.data && (!entry.expiresAt || Date.now() < entry.expiresAt)) {
-        return { success: true, data: entry.data };
-      }
-    }
-  } catch (e) { /* ignore */ }
+  const cachedEntry = await readSessionTtlEntry(cacheKey);
+  if (cachedEntry && cachedEntry.data) {
+    return { success: true, data: cachedEntry.data };
+  }
 
   let result = null;
   if (appId) {
@@ -400,13 +417,7 @@ async function handleFanaticalPriceRequest({ appId, cleanTitle, country = ITAD_D
   }
 
   if (result !== null) {
-    try {
-      if (browser.storage && browser.storage.session) {
-        await browser.storage.session.set({
-          [cacheKey]: { data: result, expiresAt: Date.now() + FANATICAL_CACHE_TTL_MS }
-        });
-      }
-    } catch (e) {}
+    await writeSessionTtlEntry(cacheKey, { data: result }, FANATICAL_CACHE_TTL_MS);
   }
 
   return result
@@ -455,16 +466,10 @@ async function fetchDealDetails(gameID, fallbackTitle = '', targetCurrency = 3) 
   const savings = Math.round(parseFloat(fanaticalDeal.savings || '0'));
   const gameName = (details.info && details.info.title) || fallbackTitle || '';
 
-  let currentPrice;
-  let retailPrice;
-  if (Number(targetCurrency) === 1) {
-    currentPrice = SBT_Utils.formatPriceMinorUnits(Math.round(priceUsd * 100), 1);
-    retailPrice = SBT_Utils.formatPriceMinorUnits(Math.round(retailUsd * 100), 1);
-  } else {
-    const rate = await getUsdToEurRate();
-    currentPrice = SBT_Utils.formatPriceMinorUnits(Math.round(priceUsd * rate * 100), 3);
-    retailPrice = SBT_Utils.formatPriceMinorUnits(Math.round(retailUsd * rate * 100), 3);
-  }
+  const [currentPrice, retailPrice] = await Promise.all([
+    formatAmountForTarget(Math.round(priceUsd * 100), 1, targetCurrency, true),
+    formatAmountForTarget(Math.round(retailUsd * 100), 1, targetCurrency, true)
+  ]);
 
   return {
     gameName,
@@ -482,8 +487,8 @@ async function fetchDealDetails(gameID, fallbackTitle = '', targetCurrency = 3) 
 // Steam Store Cards & Booster Pack Market Info
 // ──────────────────────────────────────────────
 
-async function formatAmountForTarget(minorAmount, eCurrency, targetCurrency = 3) {
-  if (typeof minorAmount !== 'number' || minorAmount <= 0) return null;
+async function formatAmountForTarget(minorAmount, eCurrency, targetCurrency = 3, allowZero = false) {
+  if (typeof minorAmount !== 'number' || (allowZero ? minorAmount < 0 : minorAmount <= 0)) return null;
   const sourceCurrency = Number(eCurrency) || Number(targetCurrency) || 3;
 
   if (sourceCurrency === 1 && Number(targetCurrency) === 3) {
@@ -505,21 +510,16 @@ async function handleCardsAndBoosterRequest(
   const targetCurrency = Number(currency) || SBT_Utils.inferCurrencyFromCountry(safeCountry);
   const cacheKey = 'sbt_market_buyorder_v7_' + safeCountry + '_' + targetCurrency + '_' + appId;
 
-  try {
-    if (browser.storage && browser.storage.session) {
-      const cached = await browser.storage.session.get(cacheKey);
-      const entry = cached[cacheKey];
-      if (entry && entry.data && (!entry.expiresAt || Date.now() < entry.expiresAt)) {
-        return {
-          success: true,
-          data: {
-            ...entry.data,
-            hasCards: Boolean(entry.data.hasCards || hasTradingCardsInDom)
-          }
-        };
+  const cachedEntry = await readSessionTtlEntry(cacheKey);
+  if (cachedEntry && cachedEntry.data) {
+    return {
+      success: true,
+      data: {
+        ...cachedEntry.data,
+        hasCards: Boolean(cachedEntry.data.hasCards || hasTradingCardsInDom)
       }
-    }
-  } catch (e) { /* ignore */ }
+    };
+  }
 
   const strAppId = String(appId);
   const cardsParams = [{
@@ -572,14 +572,6 @@ async function handleCardsAndBoosterRequest(
       boosterMarketUrl = SBT_Utils.buildMarketListingUrl(753, marketHashName);
       boosterPrice = await fetchBoosterMarketPrice(marketHashName, safeCountry, targetCurrency);
 
-      if (!boosterPrice && item.strMinSellSubtotal) {
-        const subtotalCents = SBT_Utils.parseSteamPriceToCents(item.strMinSellSubtotal);
-        if (subtotalCents > 0) {
-          const srcCur = item.eCurrency || (item.strMinSellSubtotal.includes('$') ? 1 : (item.strMinSellSubtotal.includes('\u20AC') ? 3 : targetCurrency));
-          const formatted = await formatAmountForTarget(subtotalCents, srcCur, targetCurrency);
-          if (formatted) boosterPrice = formatted + ' (est. sell)';
-        }
-      }
       if (!boosterPrice && typeof item.sell_price === 'number' && item.sell_price > 0) {
         const formatted = await formatAmountForTarget(item.sell_price, item.eCurrency || 1, targetCurrency);
         if (formatted) boosterPrice = formatted + ' (sell)';
@@ -595,9 +587,9 @@ async function handleCardsAndBoosterRequest(
   };
 
   const searchSucceeded = cardsRes && cardsRes.ok && (!boosterRes || boosterRes.ok);
-  if (searchSucceeded && browser.storage && browser.storage.session) {
+  if (searchSucceeded) {
     let ttlMs = 0;
-    if (boosterPrice && !boosterPrice.includes('(sell)') && !boosterPrice.includes('(est. sell)') && data.totalCards > 0) {
+    if (boosterPrice && !boosterPrice.includes('(sell)') && data.totalCards > 0) {
       ttlMs = 6 * 60 * 60 * 1000;
     } else if (!hasTradingCardsInDom && !data.hasCards) {
       ttlMs = 30 * 60 * 1000;
@@ -606,11 +598,7 @@ async function handleCardsAndBoosterRequest(
     }
 
     if (ttlMs > 0) {
-      try {
-        await browser.storage.session.set({
-          [cacheKey]: { data, expiresAt: Date.now() + ttlMs }
-        });
-      } catch (e) { /* ignore */ }
+      await writeSessionTtlEntry(cacheKey, { data }, ttlMs);
     }
   }
 
@@ -625,7 +613,10 @@ async function fetchBoosterMarketPrice(marketHashName, country, targetCurrency) 
     }
 
     const book = obRes.ok && obRes.data && obRes.data.success ? obRes.data.data : null;
-    if (book) {
+    const bookCurrency = book ? Number(book.eCurrency) : 0;
+    const convertibleCurrency = bookCurrency === Number(targetCurrency) || (bookCurrency === 1 && Number(targetCurrency) === 3);
+
+    if (book && (!bookCurrency || convertibleCurrency)) {
       const buyOrderPrice = await formatAmountForTarget(book.amtMaxBuyOrder, book.eCurrency, targetCurrency);
       if (buyOrderPrice) return buyOrderPrice;
 
@@ -636,6 +627,14 @@ async function fetchBoosterMarketPrice(marketHashName, country, targetCurrency) 
     const po = await SBT_Utils.fetchPriceOverview(753, marketHashName, country, targetCurrency, 'omit');
     if (po.result && po.result.status === 'ok' && po.result.lowestSellCents > 0) {
       return SBT_Utils.formatPriceMinorUnits(po.result.lowestSellCents, targetCurrency) + ' (sell)';
+    }
+
+    if (book) {
+      const buyOrderPrice = await formatAmountForTarget(book.amtMaxBuyOrder, book.eCurrency, targetCurrency);
+      if (buyOrderPrice) return buyOrderPrice;
+
+      const sellOrderPrice = await formatAmountForTarget(book.amtMinSellOrder, book.eCurrency, targetCurrency);
+      if (sellOrderPrice) return sellOrderPrice + ' (sell)';
     }
   } catch (err) {
     console.warn('[SBT] Error fetching booster price:', err);
@@ -656,14 +655,30 @@ async function getAsfConfig() {
   };
 }
 
+function normalizeAsfIpcBaseUrl(rawUrl) {
+  const trimmed = String(rawUrl || '').trim();
+  if (!trimmed) return null;
+  const withScheme = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(trimmed) ? trimmed : ('http://' + trimmed);
+  let parsed;
+  try {
+    parsed = new URL(withScheme);
+  } catch (e) {
+    throw new Error('Invalid ASF IPC URL format');
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error('ASF IPC URL must use HTTP or HTTPS');
+  }
+  return (parsed.origin + parsed.pathname).replace(/\/+$/, '');
+}
+
 async function handleAsfTestAndStatus() {
   const cfg = await getAsfConfig();
   if (!cfg.ipcUrl) {
     return { success: false, error: 'ASF IPC URL is not configured' };
   }
 
+  const baseUrl = normalizeAsfIpcBaseUrl(cfg.ipcUrl);
   const botName = cfg.botName || 'ASF';
-  const baseUrl = cfg.ipcUrl.replace(/\/+$/, '');
   const headers = { 'Accept': 'application/json', 'Content-Type': 'application/json' };
   if (cfg.ipcPassword) {
     headers['Authentication'] = cfg.ipcPassword;

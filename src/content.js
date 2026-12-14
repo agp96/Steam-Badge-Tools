@@ -48,32 +48,41 @@
     // Could update loading indicator here
   });
 
-  // 4. Compute stats
-  const readyBadges = badges.filter(b => b.isReadyToCraft);
-  const craftResult = SBT_Calculator.levelAfterCraftingFromTotalXP(totalXP, readyBadges.length);
+  function buildReadyToCraftList(readyList) {
+    const readyByGame = {};
+    readyList.forEach(b => {
+      const key = b.gameName + (b.isFoil ? ' (Foil)' : '');
+      if (!readyByGame[key]) {
+        readyByGame[key] = {
+          count: 0,
+          level: b.badgeLevel,
+          cardsCollected: b.cardsCollected || 0,
+          cardsTotal: b.cardsTotal || 0,
+          isFoil: b.isFoil
+        };
+      }
+      readyByGame[key].count++;
+      if (b.badgeLevel > readyByGame[key].level) {
+        readyByGame[key].level = b.badgeLevel;
+      }
+      if (b.cardsTotal > 0) {
+        readyByGame[key].cardsCollected = b.cardsCollected;
+        readyByGame[key].cardsTotal = b.cardsTotal;
+      }
+    });
+    return Object.entries(readyByGame).map(([name, info]) => ({
+      gameName: name,
+      badgeCount: info.count,
+      badgeLevel: info.level,
+      nextLevel: info.level + info.count,
+      cardsCollected: info.cardsCollected,
+      cardsTotal: info.cardsTotal
+    }));
+  }
 
-  // Aggregate by game name + foil type to avoid mixing normal and foil badge levels
-  const readyByGame = {};
-  readyBadges.forEach(b => {
-    const key = b.gameName + (b.isFoil ? ' (Foil)' : '');
-    if (!readyByGame[key]) {
-      readyByGame[key] = {
-        count: 0,
-        level: b.badgeLevel,
-        cardsCollected: b.cardsCollected || 0,
-        cardsTotal: b.cardsTotal || 0,
-        isFoil: b.isFoil
-      };
-    }
-    readyByGame[key].count++;
-    if (b.badgeLevel > readyByGame[key].level) {
-      readyByGame[key].level = b.badgeLevel;
-    }
-    if (b.cardsTotal > 0) {
-      readyByGame[key].cardsCollected = b.cardsCollected;
-      readyByGame[key].cardsTotal = b.cardsTotal;
-    }
-  });
+  // 4. Compute stats
+  let readyBadges = badges.filter(b => b.isReadyToCraft);
+  const craftResult = SBT_Calculator.levelAfterCraftingFromTotalXP(totalXP, readyBadges.length);
 
   // 5. Compute totals
   const uniqueAppIds = new Set(badges.filter(b => b.appId).map(b => b.appId));
@@ -85,14 +94,7 @@
   data.totalGames = uniqueAppIds.size;
   data.totalCraftedBadges = craftedBadges.length;
   data.readyToCraft = readyBadges.length;
-  data.readyToCraftList = Object.entries(readyByGame).map(([name, info]) => ({
-    gameName: name,
-    badgeCount: info.count,
-    badgeLevel: info.level,
-    nextLevel: info.level + info.count,
-    cardsCollected: info.cardsCollected,
-    cardsTotal: info.cardsTotal
-  }));
+  data.readyToCraftList = buildReadyToCraftList(readyBadges);
   data.levelAfterCraft = craftResult.newLevel;
   data.levelsGained = craftResult.levelsGained;
   data.loadingBadges = false;
@@ -148,7 +150,25 @@
     SBT_UI.showCraftComplete(results);
 
     if (results.succeeded > 0) {
-      data.readyToCraft = Math.max(0, data.readyToCraft - results.succeeded);
+      const remaining = [];
+      readyBadges.forEach((b, idx) => {
+        const res = results.results && results.results[idx];
+        if (!res || !res.success) remaining.push(b);
+      });
+      readyBadges = remaining;
+      data.totalXP += results.succeeded * SBT_Calculator.XP_PER_BADGE;
+      data.totalCraftedBadges += results.succeeded;
+      data.readyToCraft = readyBadges.length;
+      data.readyToCraftList = buildReadyToCraftList(readyBadges);
+      const updatedProgress = SBT_Calculator.levelProgress(data.totalXP);
+      data.currentLevel = updatedProgress.level;
+      data.xpProgress = updatedProgress;
+      data.dropBonus = SBT_Booster.calculateDropBonus(data.currentLevel);
+      const updatedCraft = SBT_Calculator.levelAfterCraftingFromTotalXP(data.totalXP, readyBadges.length);
+      data.levelAfterCraft = updatedCraft.newLevel;
+      data.levelsGained = updatedCraft.levelsGained;
+      SBT_UI.updatePanel(data, { onCraftAll: handleCraftAll });
+
       setTimeout(() => {
         if (confirm('[Steam Badge Tools] Crafted ' + results.succeeded + ' badge(s). Reload to update?')) {
           window.location.reload();

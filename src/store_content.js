@@ -107,18 +107,22 @@
       if (!url) return;
 
       linkDriveBtn.textContent = '⏳...';
-      const res = await browser.runtime.sendMessage({
-        action: 'SBT_SYNC_DRIVE_URL',
-        url
-      });
+      try {
+        const res = await browser.runtime.sendMessage({
+          action: 'SBT_SYNC_DRIVE_URL',
+          url
+        });
 
-      if (res && res.success) {
-        const updatedOds = await browser.runtime.sendMessage({ action: 'SBT_CHECK_ODS_GAME', rawTitle });
-        renderStoreBox(fanatical, updatedOds, market);
-      } else {
+        if (res && res.success) {
+          const updatedOds = await browser.runtime.sendMessage({ action: 'SBT_CHECK_ODS_GAME', rawTitle });
+          renderStoreBox(fanatical, updatedOds, market);
+          return;
+        }
         alert(`Could not download from that link (${res?.error || 'Error'}).`);
-        linkDriveBtn.textContent = ods.hasUrl ? '🔄 Sync Drive' : '🔗 Drive';
+      } catch (err) {
+        alert(`Could not download from that link (${err?.message || 'Error'}).`);
       }
+      linkDriveBtn.textContent = ods.hasUrl ? '🔄 Sync Drive' : '🔗 Drive';
     });
     controlsRow.appendChild(linkDriveBtn);
 
@@ -136,17 +140,26 @@
 
       const reader = new FileReader();
       reader.onload = async () => {
-        const base64 = reader.result.split(',')[1];
-        const res = await browser.runtime.sendMessage({
-          action: 'SBT_PARSE_ODS_BASE64',
-          base64
-        });
-        if (res && res.success) {
-          const updatedOds = await browser.runtime.sendMessage({ action: 'SBT_CHECK_ODS_GAME', rawTitle });
-          renderStoreBox(fanatical, updatedOds, market);
-        } else {
+        try {
+          const base64 = String(reader.result || '').split(',')[1] || '';
+          const res = await browser.runtime.sendMessage({
+            action: 'SBT_PARSE_ODS_BASE64',
+            base64
+          });
+          if (res && res.success) {
+            const updatedOds = await browser.runtime.sendMessage({ action: 'SBT_CHECK_ODS_GAME', rawTitle });
+            renderStoreBox(fanatical, updatedOds, market);
+          } else {
+            fileBtn.textContent = '⚠️ Error';
+          }
+        } catch (err) {
           fileBtn.textContent = '⚠️ Error';
+        } finally {
+          fileInput.value = '';
         }
+      };
+      reader.onerror = () => {
+        fileBtn.textContent = '⚠️ Error';
         fileInput.value = '';
       };
       reader.readAsDataURL(file);

@@ -19,6 +19,47 @@ const SBT_UI = (() => {
   // Main Panel
   // ──────────────────────────────────────────────
 
+  function renderHeaderStats(headerLeft, data) {
+    while (headerLeft.children.length > 1) {
+      headerLeft.removeChild(headerLeft.lastChild);
+    }
+    if (data.totalGames > 0) {
+      headerLeft.appendChild(el('span', 'sbt-header-sep', '|'));
+      headerLeft.appendChild(el('span', 'sbt-header-stat', data.totalGames + ' games'));
+    }
+    if (data.totalCraftedBadges > 0) {
+      headerLeft.appendChild(el('span', 'sbt-header-sep', '|'));
+      headerLeft.appendChild(el('span', 'sbt-header-stat', data.totalCraftedBadges + ' crafted'));
+    }
+    if (data.readyToCraft > 0) {
+      headerLeft.appendChild(el('span', 'sbt-header-sep', '|'));
+      headerLeft.appendChild(el('span', 'sbt-header-badge', data.readyToCraft + ' ready'));
+    }
+  }
+
+  function restoreOpenDropdownState(oldStats, newStats, dropdownClass, toggleClass) {
+    if (!oldStats || !oldStats.querySelector('.' + dropdownClass)?.classList.contains('sbt-open')) {
+      return;
+    }
+    const d = newStats.querySelector('.' + dropdownClass);
+    const t = newStats.querySelector('.' + toggleClass);
+    if (d) d.classList.add('sbt-open');
+    if (t) t.textContent = '\u25B4';
+  }
+
+  function attachStatDropdown(statEl, toggleClass, dropdownClass, items) {
+    const toggle = el('button', 'sbt-inline-toggle ' + toggleClass, '\u25BE');
+    statEl.appendChild(toggle);
+    const dropdown = buildInlineDropdown(items);
+    dropdown.classList.add(dropdownClass);
+    toggle.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const open = dropdown.classList.toggle('sbt-open');
+      toggle.textContent = open ? '\u25B4' : '\u25BE';
+    });
+    return dropdown;
+  }
+
   function renderPanel(data, callbacks) {
     if (_panelEl) _panelEl.remove();
 
@@ -32,18 +73,7 @@ const SBT_UI = (() => {
     const header = el('div', 'sbt-header');
     const headerLeft = el('div', 'sbt-header-left');
     headerLeft.appendChild(el('span', 'sbt-header-title', 'Steam Badge Tools'));
-    if (data.totalGames > 0) {
-      headerLeft.appendChild(el('span', 'sbt-header-sep', '|'));
-      headerLeft.appendChild(el('span', 'sbt-header-stat', data.totalGames + ' games'));
-    }
-    if (data.totalCraftedBadges > 0) {
-      headerLeft.appendChild(el('span', 'sbt-header-sep', '|'));
-      headerLeft.appendChild(el('span', 'sbt-header-stat', data.totalCraftedBadges + ' crafted'));
-    }
-    if (data.readyToCraft > 0) {
-      headerLeft.appendChild(el('span', 'sbt-header-sep', '|'));
-      headerLeft.appendChild(el('span', 'sbt-header-badge', data.readyToCraft + ' ready'));
-    }
+    renderHeaderStats(headerLeft, data);
     header.appendChild(headerLeft);
     header.appendChild(el('span', 'sbt-collapse-icon', '\u25BC'));
     header.addEventListener('click', () => {
@@ -92,22 +122,7 @@ const SBT_UI = (() => {
     // Update header stats
     const headerLeft = _panelEl.querySelector('.sbt-header-left');
     if (headerLeft) {
-      // Clear all after the title
-      while (headerLeft.children.length > 1) {
-        headerLeft.removeChild(headerLeft.lastChild);
-      }
-      if (data.totalGames > 0) {
-        headerLeft.appendChild(el('span', 'sbt-header-sep', '|'));
-        headerLeft.appendChild(el('span', 'sbt-header-stat', data.totalGames + ' games'));
-      }
-      if (data.totalCraftedBadges > 0) {
-        headerLeft.appendChild(el('span', 'sbt-header-sep', '|'));
-        headerLeft.appendChild(el('span', 'sbt-header-stat', data.totalCraftedBadges + ' crafted'));
-      }
-      if (data.readyToCraft > 0) {
-        headerLeft.appendChild(el('span', 'sbt-header-sep', '|'));
-        headerLeft.appendChild(el('span', 'sbt-header-badge', data.readyToCraft + ' ready'));
-      }
+      renderHeaderStats(headerLeft, data);
     }
 
     // Update stats row — rebuild the stats container but preserve the body
@@ -117,17 +132,26 @@ const SBT_UI = (() => {
       const goalInput = _panelEl.querySelector('#sbt-level-goal-input');
       const savedGoalValue = goalInput ? goalInput.value : '';
 
-      // Rebuild stats container (first child of body)
+      // Rebuild stats container while preserving open dropdown state
       const oldStats = body.querySelector('.sbt-stats-container');
       const newStats = buildStatsRow(data);
+      restoreOpenDropdownState(oldStats, newStats, 'sbt-dropdown-ready', 'sbt-toggle-ready');
+      restoreOpenDropdownState(oldStats, newStats, 'sbt-dropdown-booster', 'sbt-toggle-booster');
       if (oldStats) {
         body.replaceChild(newStats, oldStats);
       }
 
-      // Restore target level input value
+      // Restore target level input value and refresh goal calculation
       const newGoalInput = _panelEl.querySelector('#sbt-level-goal-input');
-      if (newGoalInput && savedGoalValue) {
-        newGoalInput.value = savedGoalValue;
+      if (newGoalInput) {
+        newGoalInput.min = data.currentLevel + 1;
+        newGoalInput.placeholder = '' + (data.currentLevel + 10);
+        if (savedGoalValue) {
+          newGoalInput.value = savedGoalValue;
+        }
+        if (typeof newGoalInput._recalculateGoal === 'function') {
+          newGoalInput._recalculateGoal();
+        }
       }
 
       // Update craft button count
@@ -171,16 +195,7 @@ const SBT_UI = (() => {
     readyStat.appendChild(el('span', 'sbt-stat-val', badgeCountText));
     readyStat.appendChild(el('span', 'sbt-stat-key', data.loadingBadges ? ' loading pages\u2026' : ' badges ready'));
     if (data.readyToCraftList.length > 0) {
-      const toggle = el('button', 'sbt-inline-toggle', '\u25BE');
-      readyStat.appendChild(toggle);
-      const dropdown = buildInlineDropdown(data.readyToCraftList);
-      container.appendChild(row);
-      toggle.addEventListener('click', (e) => {
-        e.stopPropagation();
-        const open = dropdown.classList.toggle('sbt-open');
-        toggle.textContent = open ? '\u25B4' : '\u25BE';
-      });
-      readyStat._dropdown = dropdown;
+      readyStat._dropdown = attachStatDropdown(readyStat, 'sbt-toggle-ready', 'sbt-dropdown-ready', data.readyToCraftList);
     }
     row.appendChild(readyStat);
 
@@ -195,15 +210,7 @@ const SBT_UI = (() => {
     boosterStat.appendChild(el('span', 'sbt-stat-key', ' booster eligible'));
     boosterStat.appendChild(el('span', 'sbt-stat-tag', '+' + data.dropBonus.bonusPercent + '% drop rate'));
     if (data.isOwnProfile !== false && data.boosterEligibleList.length > 0) {
-      const toggle = el('button', 'sbt-inline-toggle', '\u25BE');
-      boosterStat.appendChild(toggle);
-      const dropdown = buildInlineDropdown(data.boosterEligibleList);
-      toggle.addEventListener('click', (e) => {
-        e.stopPropagation();
-        const open = dropdown.classList.toggle('sbt-open');
-        toggle.textContent = open ? '\u25B4' : '\u25BE';
-      });
-      boosterStat._dropdown = dropdown;
+      boosterStat._dropdown = attachStatDropdown(boosterStat, 'sbt-toggle-booster', 'sbt-dropdown-booster', data.boosterEligibleList);
     }
     row.appendChild(boosterStat);
 
@@ -357,28 +364,32 @@ const SBT_UI = (() => {
     result.id = 'sbt-level-goal-result';
     row.appendChild(result);
 
+    function recalculateGoal() {
+      const liveData = _currentData || data;
+      const target = parseInt(input.value, 10);
+      if (isNaN(target) || target <= liveData.currentLevel) {
+        result.textContent = (!isNaN(target) && target <= liveData.currentLevel)
+          ? 'Already there!' : '';
+        return;
+      }
+      if (target > 99999) {
+        result.textContent = 'Max target: 99999';
+        return;
+      }
+      const calc = SBT_Calculator.badgesNeededFromTotalXP(liveData.totalXP, target);
+      const bonus = SBT_Booster.compareBonusAtLevel(liveData.currentLevel, target);
+      let text = '\u2192 ' + calc.badgesNeeded + ' badges (' + calc.xpNeeded.toLocaleString() + ' XP)';
+      if (bonus.improvement > 0) {
+        text += ' \u00B7 Booster +' + bonus.currentBonus + '% \u2192 +' + bonus.targetBonus + '%';
+      }
+      result.textContent = text;
+    }
+    input._recalculateGoal = recalculateGoal;
+
     let timer;
     input.addEventListener('input', () => {
       clearTimeout(timer);
-      timer = setTimeout(() => {
-        const target = parseInt(input.value, 10);
-        if (isNaN(target) || target <= data.currentLevel) {
-          result.textContent = (!isNaN(target) && target <= data.currentLevel)
-            ? 'Already there!' : '';
-          return;
-        }
-        if (target > 99999) {
-          result.textContent = 'Max target: 99999';
-          return;
-        }
-        const calc = SBT_Calculator.badgesNeededFromTotalXP(data.totalXP, target);
-        const bonus = SBT_Booster.compareBonusAtLevel(data.currentLevel, target);
-        let text = '\u2192 ' + calc.badgesNeeded + ' badges (' + calc.xpNeeded.toLocaleString() + ' XP)';
-        if (bonus.improvement > 0) {
-          text += ' \u00B7 Booster +' + bonus.currentBonus + '% \u2192 +' + bonus.targetBonus + '%';
-        }
-        result.textContent = text;
-      }, 250);
+      timer = setTimeout(recalculateGoal, 250);
     });
 
     return row;

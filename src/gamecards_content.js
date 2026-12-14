@@ -34,14 +34,6 @@
     };
   }
 
-  function formatPriceCents(cents, currencyCode) {
-    return SBT_Utils.formatPriceMinorUnits(cents, currencyCode);
-  }
-
-  function buildMarketUrl(marketHashName) {
-    return SBT_Utils.buildMarketListingUrl(753, marketHashName);
-  }
-
   function extractMarketHashFromHref(href) {
     if (!href) return null;
     const match = href.match(/\/market\/listings\/753\/([^?#]+)/);
@@ -58,12 +50,6 @@
     const clone = titleEl.cloneNode(true);
     clone.querySelectorAll('.badge_card_set_text_qty, div').forEach((node) => node.remove());
     return clone.textContent.replace(/\s+/g, ' ').trim();
-  }
-
-  function extractCardSubtitle(container) {
-    if (!container) return '';
-    const subEl = container.querySelector('.badge_card_set_text:not(.badge_card_set_title)');
-    return subEl ? subEl.textContent.replace(/\s+/g, ' ').trim() : '';
   }
 
   function normalizeTitleForMatch(text) {
@@ -132,70 +118,26 @@
 
   async function collectMissingCards(context) {
     const collectEls = Array.from(document.querySelectorAll('.badge_cards_to_collect .badge_card_to_collect'));
-    const gridEls = Array.from(document.querySelectorAll('.badge_card_set_cards .badge_card_set_card.unowned'));
+    if (collectEls.length === 0) return [];
 
-    const collectEntries = collectEls.map((collectEl) => {
+    const missingCards = collectEls.map((collectEl) => {
       const textWrap = collectEl.querySelector('.badge_card_collect_text') || collectEl;
       const title = extractCardTitle(textWrap.querySelector('.badge_card_set_title'));
-      const subtitle = extractCardSubtitle(textWrap);
       const marketLinkEl = collectEl.querySelector('.badge_card_to_collect_links a[href*="/market/listings/753/"]');
       const marketHashName = extractMarketHashFromHref(marketLinkEl ? marketLinkEl.getAttribute('href') : '');
       const marketUrl = marketLinkEl
         ? marketLinkEl.href
-        : (marketHashName ? buildMarketUrl(marketHashName) : null);
+        : (marketHashName ? SBT_Utils.buildMarketListingUrl(753, marketHashName) : null);
 
       return {
         title,
-        subtitle,
         marketHashName,
         marketUrl,
         collectEl,
-        gridEl: null,
-        paired: false,
         priceData: null,
         ui: {}
       };
     });
-
-    const missingCards = [];
-
-    for (const gridEl of gridEls) {
-      const title = extractCardTitle(gridEl.querySelector('.badge_card_set_title'));
-      const subtitle = extractCardSubtitle(gridEl);
-      const titleLower = title.toLowerCase();
-
-      let matched = collectEntries.find(
-        (entry) => !entry.paired && entry.title === title && entry.subtitle === subtitle
-      );
-      if (!matched) {
-        matched = collectEntries.find(
-          (entry) => !entry.paired && entry.title.toLowerCase() === titleLower
-        );
-      }
-
-      if (matched) {
-        matched.paired = true;
-        matched.gridEl = gridEl;
-        missingCards.push(matched);
-      } else {
-        missingCards.push({
-          title,
-          subtitle,
-          marketHashName: null,
-          marketUrl: null,
-          collectEl: null,
-          gridEl,
-          priceData: null,
-          ui: {}
-        });
-      }
-    }
-
-    for (const entry of collectEntries) {
-      if (!entry.paired) {
-        missingCards.push(entry);
-      }
-    }
 
     const unresolved = missingCards.filter((card) => !card.marketHashName && card.title);
     if (unresolved.length > 0) {
@@ -204,7 +146,7 @@
         const hash = multibuyMap.get(normalizeTitleForMatch(card.title));
         if (hash) {
           card.marketHashName = hash;
-          card.marketUrl = buildMarketUrl(hash);
+          card.marketUrl = SBT_Utils.buildMarketListingUrl(753, hash);
         }
       }
 
@@ -215,7 +157,7 @@
           const hash = searchMap.get(normalizeTitleForMatch(card.title))
             || (String(context.appId) + '-' + card.title + (context.isFoil ? ' (Foil)' : ''));
           card.marketHashName = hash;
-          card.marketUrl = buildMarketUrl(hash);
+          card.marketUrl = SBT_Utils.buildMarketListingUrl(753, hash);
         }
       }
     }
@@ -224,101 +166,25 @@
   }
 
   async function fetchSingleCardPrice(marketHashName, context) {
-    let backupOrderbook = null;
-    const ob = await SBT_Utils.fetchMarketOrderbook(753, marketHashName, context.expectedCurrency, 'include');
-
-    if (ob.rateLimited) {
-      await SBT_Utils.delay(RATE_LIMIT_RETRY_DELAY_MS);
-      const poAfter429 = await SBT_Utils.fetchPriceOverview(753, marketHashName, context.country, context.expectedCurrency, 'include');
-      if (poAfter429.result && poAfter429.result.lowestSellCents > 0) {
-        return poAfter429.result;
-      }
-      return { status: 'rate_limited', lowestSellCents: 0, currency: context.expectedCurrency, source: 'rate_limited' };
-    }
-
-    if (ob.result) {
-      const currencyMismatchLoggedOut = !context.loggedIn
-        && context.expectedCurrency
-        && ob.rawCurrency
-        && ob.rawCurrency !== context.expectedCurrency;
-
-      if (!currencyMismatchLoggedOut) {
-        return ob.result;
-      }
-      backupOrderbook = ob.result;
-    }
-
-    const po = await SBT_Utils.fetchPriceOverview(753, marketHashName, context.country, context.expectedCurrency, 'include');
-    if (po.rateLimited) {
-      return backupOrderbook || {
-        status: 'rate_limited',
-        lowestSellCents: 0,
-        currency: context.expectedCurrency,
-        source: 'rate_limited'
-      };
-    }
-    if (po.result && (po.result.status === 'no_listings' || po.result.lowestSellCents > 0)) {
-      return po.result;
-    }
-
-    const listing = await SBT_Utils.fetchListingPriceFallback(
-      753,
+    return SBT_Utils.fetchUnifiedMarketPrice({
+      appId: 753,
       marketHashName,
-      context.country,
-      context.language,
-      context.expectedCurrency,
-      'include'
-    );
-    if (listing.rateLimited) {
-      return backupOrderbook || {
-        status: 'rate_limited',
-        lowestSellCents: 0,
-        currency: context.expectedCurrency,
-        source: 'rate_limited'
-      };
-    }
-    if (listing.result) {
-      return listing.result;
-    }
-
-    return backupOrderbook || {
-      status: 'error',
-      lowestSellCents: 0,
-      currency: context.expectedCurrency,
-      source: 'error'
-    };
+      country: context.country,
+      language: context.language,
+      expectedCurrency: context.expectedCurrency,
+      loggedIn: context.loggedIn,
+      credentials: 'include',
+      rateLimitRetryDelayMs: RATE_LIMIT_RETRY_DELAY_MS
+    });
   }
 
   function makeCacheKey(card, context) {
-    return context.country + '_' + context.expectedCurrency + '_753_' + card.marketHashName;
-  }
-
-  async function getCachedPrices(keys) {
-    if (typeof browser === 'undefined' || !browser.runtime || !browser.runtime.sendMessage) {
-      return {};
-    }
-    try {
-      const resp = await browser.runtime.sendMessage({
-        action: 'SBT_GET_GAMECARD_PRICES_CACHE',
-        keys
-      });
-      return (resp && resp.success && resp.prices) ? resp.prices : {};
-    } catch (e) {
-      return {};
-    }
+    return SBT_Utils.makeMarketSessionCacheKey(context.country, context.expectedCurrency, 753, card.marketHashName);
   }
 
   function saveCachedPrice(key, data) {
-    if (typeof browser === 'undefined' || !browser.runtime || !browser.runtime.sendMessage) {
-      return;
-    }
     const ttlMs = data.status === 'ok' ? CACHE_TTL_OK_MS : CACHE_TTL_EMPTY_MS;
-    browser.runtime.sendMessage({
-      action: 'SBT_SET_GAMECARD_PRICE_CACHE',
-      key,
-      data,
-      ttlMs
-    }).catch(() => {});
+    SBT_Utils.saveMarketSessionCache(key, data, ttlMs);
   }
 
   function createSummaryBar(missingCards, onRefresh) {
@@ -358,36 +224,17 @@
   }
 
   function ensureCardUiPlaceholders(card) {
-    if (card.gridEl) {
-      const oldBadge = card.gridEl.querySelector('.sbt-gc-grid-badge');
-      if (oldBadge) oldBadge.remove();
+    if (!card.collectEl) return;
+    const oldRow = card.collectEl.querySelector('.sbt-gc-collect-price');
+    if (oldRow) oldRow.remove();
 
-      const badge = card.marketUrl
-        ? el('a', 'sbt-gc-grid-badge sbt-gc-loading', '\u2026')
-        : el('span', 'sbt-gc-grid-badge sbt-gc-loading', '\u2026');
-      if (card.marketUrl) {
-        badge.href = card.marketUrl;
-        badge.target = '_blank';
-        badge.rel = 'noopener noreferrer';
-        badge.addEventListener('click', (e) => e.stopPropagation());
-      }
-      badge.title = 'Loading lowest sell price...';
-      card.gridEl.appendChild(badge);
-      card.ui.gridBadge = badge;
-    }
+    const targetParent = card.collectEl.querySelector('.badge_card_collect_text')
+      || card.collectEl.querySelector('.badge_card_to_collect_info')
+      || card.collectEl;
 
-    if (card.collectEl) {
-      const oldRow = card.collectEl.querySelector('.sbt-gc-collect-price');
-      if (oldRow) oldRow.remove();
-
-      const targetParent = card.collectEl.querySelector('.badge_card_collect_text')
-        || card.collectEl.querySelector('.badge_card_to_collect_info')
-        || card.collectEl;
-
-      const row = el('div', 'sbt-gc-collect-price sbt-gc-loading', 'Lowest sell: loading\u2026');
-      targetParent.appendChild(row);
-      card.ui.collectRow = row;
-    }
+    const row = el('div', 'sbt-gc-collect-price sbt-gc-loading', 'Lowest sell: loading\u2026');
+    targetParent.appendChild(row);
+    card.ui.collectRow = row;
   }
 
   function buildPriceTooltip(priceData, formattedPrice, context) {
@@ -403,7 +250,7 @@
         parts.push(priceData.volume.toLocaleString() + ' sold (24h)');
       }
       if (typeof priceData.highestBuyCents === 'number' && priceData.highestBuyCents > 0) {
-        parts.push('Highest buy: ' + formatPriceCents(priceData.highestBuyCents, priceData.currency || context.expectedCurrency));
+        parts.push('Highest buy: ' + SBT_Utils.formatPriceMinorUnits(priceData.highestBuyCents, priceData.currency || context.expectedCurrency));
       }
       return parts.join(' \u00B7 ');
     }
@@ -419,26 +266,11 @@
   function updateCardPriceUI(card, priceData, context) {
     card.priceData = priceData;
     const currency = (priceData && priceData.currency) || context.expectedCurrency;
-    const formatted = (priceData && priceData.status === 'ok' && priceData.lowestSellCents > 0)
-      ? formatPriceCents(priceData.lowestSellCents, currency)
+    const lowestCents = (priceData && (priceData.lowestSellCents || priceData.lowestPriceCents)) || 0;
+    const formatted = (priceData && priceData.status === 'ok' && lowestCents > 0)
+      ? SBT_Utils.formatPriceMinorUnits(lowestCents, currency)
       : null;
     const tooltip = buildPriceTooltip(priceData, formatted, context);
-
-    if (card.ui.gridBadge) {
-      const badge = card.ui.gridBadge;
-      badge.className = 'sbt-gc-grid-badge';
-      badge.title = tooltip;
-
-      if (priceData.status === 'ok' && formatted) {
-        badge.textContent = formatted;
-      } else if (priceData.status === 'no_listings') {
-        badge.textContent = '\u2014';
-        badge.classList.add('sbt-gc-muted');
-      } else {
-        badge.textContent = '!';
-        badge.classList.add('sbt-gc-error');
-      }
-    }
 
     if (card.ui.collectRow) {
       const row = card.ui.collectRow;
@@ -490,7 +322,10 @@
       return;
     }
 
-    const priced = missingCards.filter((c) => c.priceData && c.priceData.status === 'ok' && c.priceData.lowestSellCents > 0);
+    const priced = missingCards.filter((c) => {
+      const cents = c.priceData && (c.priceData.lowestSellCents || c.priceData.lowestPriceCents);
+      return c.priceData && c.priceData.status === 'ok' && cents > 0;
+    });
     const rateLimited = missingCards.some((c) => c.priceData && c.priceData.status === 'rate_limited');
 
     if (priced.length === 0) {
@@ -507,8 +342,8 @@
     }
 
     const currencyCode = priced[0].priceData.currency || context.expectedCurrency;
-    const totalCents = priced.reduce((sum, c) => sum + c.priceData.lowestSellCents, 0);
-    const formattedTotal = formatPriceCents(totalCents, currencyCode);
+    const totalCents = priced.reduce((sum, c) => sum + (c.priceData.lowestSellCents || c.priceData.lowestPriceCents || 0), 0);
+    const formattedTotal = SBT_Utils.formatPriceMinorUnits(totalCents, currencyCode);
 
     const allPriced = priced.length === totalCards;
     const prefix = allPriced ? 'Missing cards total: ' : 'Est. total (' + priced.length + '/' + totalCards + ' priced): ';
@@ -531,7 +366,7 @@
     updateSummaryUI(missingCards, true, 0, context);
 
     const keys = missingCards.map((c) => makeCacheKey(c, context));
-    const cachedMap = forceRefresh ? {} : await getCachedPrices(keys);
+    const cachedMap = forceRefresh ? {} : await SBT_Utils.getMarketSessionCache(keys);
     if (runId !== _activeRunId) return;
 
     const toFetch = [];
@@ -577,7 +412,9 @@
       updateSummaryUI(missingCards, i < toFetch.length - 1, processedCount, context);
 
       if (i < toFetch.length - 1) {
-        const waitMs = priceData.source === 'orderbook' ? ORDERBOOK_DELAY_MS : FALLBACK_DELAY_MS;
+        const waitMs = (priceData.source === 'orderbook' && !priceData.orderbookRateLimited)
+          ? ORDERBOOK_DELAY_MS
+          : FALLBACK_DELAY_MS;
         await SBT_Utils.delay(waitMs);
       }
     }

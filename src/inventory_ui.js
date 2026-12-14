@@ -86,9 +86,24 @@ const SBT_InventoryUI = (() => {
   function showSellModal(selectedItems, walletInfo, callbacks) {
     closeModal();
 
-    const walletCurrency = walletInfo && walletInfo.wallet_currency ? walletInfo.wallet_currency : 3;
+    const walletCurrency = (walletInfo && walletInfo.wallet_currency)
+      || (walletInfo && walletInfo.wallet_country ? SBT_Utils.inferCurrencyFromCountry(walletInfo.wallet_country) : 3);
     const currencySymbol = SBT_Fees.getCurrencySymbol(walletCurrency);
     const defaultMinPrice = SBT_Fees.getMinBuyerPriceCents(null, walletInfo);
+
+    function resolveEffectiveMarketCents(lowestCents, medianCents) {
+      if (lowestCents > 0) return lowestCents;
+      if (medianCents > 0) return medianCents;
+      return 0;
+    }
+
+    function setRowSelection(state, included) {
+      state.included = included;
+      if (state.elements.chk) state.elements.chk.checked = included;
+      if (state.elements.row) {
+        state.elements.row.classList.toggle('sbt-row-excluded', !included);
+      }
+    }
 
     const overlay = el('div', 'sbt-modal-overlay sbt-visible');
     _modalEl = overlay;
@@ -202,7 +217,7 @@ const SBT_InventoryUI = (() => {
       const lowestCents = cached?.lowestPriceCents || 0;
       const medianCents = cached?.medianPriceCents || 0;
       const initialBuyerPrice = cached
-        ? Math.max(minBuyerCents, medianCents > 0 ? medianCents : (lowestCents > 0 ? lowestCents : minBuyerCents))
+        ? Math.max(minBuyerCents, resolveEffectiveMarketCents(lowestCents, medianCents) || minBuyerCents)
         : 0;
 
       const feeInit = initialBuyerPrice > 0
@@ -233,12 +248,7 @@ const SBT_InventoryUI = (() => {
       chk.type = 'checkbox';
       chk.checked = true;
       chk.addEventListener('change', () => {
-        state.included = chk.checked;
-        if (state.included) {
-          tr.classList.remove('sbt-row-excluded');
-        } else {
-          tr.classList.add('sbt-row-excluded');
-        }
+        setRowSelection(state, chk.checked);
         updateSummary();
       });
       state.elements.chk = chk;
@@ -264,9 +274,7 @@ const SBT_InventoryUI = (() => {
       tr.appendChild(tdName);
 
       let initialMarketText = 'Loading...';
-      const initialEffective = state.marketMedianCents > 0
-        ? state.marketMedianCents
-        : (state.marketLowestCents > 0 ? state.marketLowestCents : 0);
+      const initialEffective = resolveEffectiveMarketCents(state.marketLowestCents, state.marketMedianCents);
 
       if (state.priceLoaded && initialEffective > 0) {
         initialMarketText = SBT_Fees.formatCentsToCurrency(initialEffective, currencySymbol);
@@ -318,15 +326,7 @@ const SBT_InventoryUI = (() => {
 
     masterChk.addEventListener('change', () => {
       const val = masterChk.checked;
-      rowStates.forEach((s) => {
-        s.included = val;
-        s.elements.chk.checked = val;
-        if (val) {
-          s.elements.row.classList.remove('sbt-row-excluded');
-        } else {
-          s.elements.row.classList.add('sbt-row-excluded');
-        }
-      });
+      rowStates.forEach((s) => setRowSelection(s, val));
       updateSummary();
     });
 
@@ -412,7 +412,14 @@ const SBT_InventoryUI = (() => {
 
     document.body.appendChild(overlay);
 
+    function syncMasterCheckbox() {
+      const includedCount = rowStates.filter((s) => s.included).length;
+      masterChk.checked = rowStates.length > 0 && includedCount === rowStates.length;
+      masterChk.indeterminate = includedCount > 0 && includedCount < rowStates.length;
+    }
+
     function updateSummary() {
+      syncMasterCheckbox();
       const active = rowStates.filter((s) => s.included);
       let grossCents = 0;
       let netCents = 0;
@@ -446,24 +453,14 @@ const SBT_InventoryUI = (() => {
     }
 
     function getEffectiveMarketPrice(s) {
-      if (s.marketLowestCents > 0) return s.marketLowestCents;
-      if (s.marketMedianCents > 0) return s.marketMedianCents;
-      return s.buyerPriceCents;
+      return resolveEffectiveMarketCents(s.marketLowestCents, s.marketMedianCents) || s.buyerPriceCents;
     }
 
     btnSelectOnlyMin.addEventListener('click', () => {
       rowStates.forEach((s) => {
         const effective = getEffectiveMarketPrice(s);
         const isMin = s.priceLoaded && (effective === s.minBuyerCents || s.buyerPriceCents === s.minBuyerCents);
-        s.included = isMin;
-        if (s.elements.chk) s.elements.chk.checked = isMin;
-        if (s.elements.row) {
-          if (isMin) {
-            s.elements.row.classList.remove('sbt-row-excluded');
-          } else {
-            s.elements.row.classList.add('sbt-row-excluded');
-          }
-        }
+        setRowSelection(s, isMin);
       });
       updateSummary();
     });
@@ -491,6 +488,7 @@ const SBT_InventoryUI = (() => {
         if (!s.included || !s.priceLoaded) return;
         const targetCents = priceGetter(s);
         if (targetCents && targetCents >= s.minBuyerCents) {
+          s._userEdited = true;
           s.buyerPriceCents = targetCents;
           s.elements.buyerInput.value = SBT_Fees.formatCentsToCurrency(targetCents, currencySymbol);
           const feeRes = SBT_Fees.calculateFeeFromBuyerPrice(targetCents, s.item.publisher_fee, walletInfo);
@@ -522,19 +520,21 @@ const SBT_InventoryUI = (() => {
 
         rowStates.forEach((s) => {
           if (String(s.item.appid) === String(appid) && s.item.market_hash_name === marketHashName) {
-            s.marketLowestCents = priceData.lowestPriceCents;
-            s.marketMedianCents = priceData.medianPriceCents;
-            s.priceLoaded = true;
+            const isValidLookup = priceData.status === 'ok' || priceData.status === 'no_listings';
+            const lowest = isValidLookup ? (priceData.lowestPriceCents || 0) : 0;
+            const median = isValidLookup ? (priceData.medianPriceCents || 0) : 0;
+            const effective = resolveEffectiveMarketCents(lowest, median);
 
-            let marketText = '-';
-            const effective = priceData.lowestPriceCents > 0
-              ? priceData.lowestPriceCents
-              : (priceData.medianPriceCents > 0 ? priceData.medianPriceCents : 0);
+            s.marketLowestCents = lowest;
+            s.marketMedianCents = median;
 
+            let marketText;
             if (priceData.status === 'rate_limited') {
               marketText = 'Rate limit (Steam)';
             } else if (priceData.status === 'aborted') {
               marketText = 'Canceled';
+            } else if (!isValidLookup) {
+              marketText = 'Unavailable';
             } else if (effective > 0) {
               marketText = SBT_Fees.formatCentsToCurrency(effective, currencySymbol);
             } else {
@@ -543,13 +543,19 @@ const SBT_InventoryUI = (() => {
 
             s.elements.marketCell.textContent = marketText;
 
-            if (!s._userEdited) {
-              const defaultPrice = effective >= s.minBuyerCents ? effective : s.minBuyerCents;
-              s.buyerPriceCents = defaultPrice;
-              s.elements.buyerInput.value = SBT_Fees.formatCentsToCurrency(s.buyerPriceCents, currencySymbol);
-              const feeRes = SBT_Fees.calculateFeeFromBuyerPrice(s.buyerPriceCents, s.item.publisher_fee, walletInfo);
-              s.priceReceiveCents = feeRes.receivedAmount;
-              s.elements.netCell.textContent = SBT_Fees.formatCentsToCurrency(s.priceReceiveCents, currencySymbol);
+            if (isValidLookup) {
+              s.priceLoaded = true;
+              if (!s._userEdited) {
+                const defaultPrice = effective >= s.minBuyerCents ? effective : s.minBuyerCents;
+                s.buyerPriceCents = defaultPrice;
+                s.elements.buyerInput.value = SBT_Fees.formatCentsToCurrency(s.buyerPriceCents, currencySymbol);
+                const feeRes = SBT_Fees.calculateFeeFromBuyerPrice(s.buyerPriceCents, s.item.publisher_fee, walletInfo);
+                s.priceReceiveCents = feeRes.receivedAmount;
+                s.elements.netCell.textContent = SBT_Fees.formatCentsToCurrency(s.priceReceiveCents, currencySymbol);
+              }
+            } else if (!s._userEdited) {
+              s.priceLoaded = false;
+              s.elements.buyerInput.placeholder = 'Enter price';
             }
           }
         });

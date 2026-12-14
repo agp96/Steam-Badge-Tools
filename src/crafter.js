@@ -31,9 +31,11 @@ const SBT_Crafter = (() => {
       return { success: false, message: 'Could not determine user ID' };
     }
 
-    const baseUrl = userId.type === 'steamid64'
-      ? 'https://steamcommunity.com/profiles/' + userId.id
-      : 'https://steamcommunity.com/id/' + userId.id;
+    const baseUrl = userId.type === 'my'
+      ? 'https://steamcommunity.com/my'
+      : userId.type === 'steamid64'
+        ? 'https://steamcommunity.com/profiles/' + userId.id
+        : 'https://steamcommunity.com/id/' + userId.id;
 
     const craftUrl = baseUrl + '/ajaxcraftbadge/';
 

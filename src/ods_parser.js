@@ -129,8 +129,6 @@ const SBT_ODS = (() => {
 
     for (const table of tables) {
       const rowNodes = table.getElementsByTagNameNS('urn:oasis:names:tc:opendocument:xmlns:table:1.0', 'table-row');
-      let currentCalcRow = 1;
-
       // Estado dinámico de las secciones multi-plataforma:
       // Columna 11 (L) inicia tras las estadísticas cuando aparece su primer encabezado ('Rockstar')
       let activePlat11 = null;
@@ -142,7 +140,7 @@ const SBT_ODS = (() => {
         const rowsRepeated = parseInt(
           rowEl.getAttributeNS('urn:oasis:names:tc:opendocument:xmlns:table:1.0', 'number-rows-repeated') || '1',
           10
-        );
+        ) || 1;
 
         // Extraer hasta 20 columnas para cubrir la columna 15 (P)
         const cells = extractRowCells(rowEl, 20);
@@ -151,7 +149,6 @@ const SBT_ODS = (() => {
         if (!isRowEmpty) {
           const repeatLimit = Math.min(rowsRepeated, 50);
           for (let repeatIdx = 0; repeatIdx < repeatLimit; repeatIdx++) {
-            const actualRowNumber = currentCalcRow + repeatIdx;
 
             // 1. Columna 0 (A): Xbox
             const c0 = (cells[0] || '').trim();
@@ -194,7 +191,6 @@ const SBT_ODS = (() => {
             }
           }
         }
-        currentCalcRow += rowsRepeated;
       }
     }
 
@@ -225,7 +221,7 @@ const SBT_ODS = (() => {
       const repeat = parseInt(
         cell.getAttributeNS('urn:oasis:names:tc:opendocument:xmlns:table:1.0', 'number-columns-repeated') || '1',
         10
-      );
+      ) || 1;
 
       const pNodes = cell.getElementsByTagNameNS('urn:oasis:names:tc:opendocument:xmlns:text:1.0', 'p');
       let text = pNodes.length > 0 
@@ -343,19 +339,20 @@ const SBT_ODS = (() => {
     let found = false;
 
     const queryNums = (cleanQuery.match(/\d+/g) || []).sort().join(',');
+    const queryHasVr = /\bvr\b/.test(cleanQuery);
 
     for (const key in gamesMap) {
-      if (key.length >= 4 && cleanQuery.length >= 4) {
+      if (key.length >= 6 && cleanQuery.length >= 6) {
         const shorter = key.length <= cleanQuery.length ? key : cleanQuery;
         const longer = key.length <= cleanQuery.length ? cleanQuery : key;
         const escapedShorter = shorter.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
         const boundaryRegex = new RegExp('(^|\\s)' + escapedShorter + '(\\s|$)', 'i');
 
         if (boundaryRegex.test(longer)) {
-          // Rechazar coincidencias parciales con secuencias numéricas distintas
-          // (ej. "portal" vs "portal 2", "dark souls" vs "dark souls 3")
+          // Rechazar coincidencias parciales con secuencias numéricas o flags VR distintos
           const keyNums = (key.match(/\d+/g) || []).sort().join(',');
           if (queryNums !== keyNums) continue;
+          if (queryHasVr !== /\bvr\b/.test(key)) continue;
 
           gamesMap[key].platforms.forEach(p => matchedPlatforms.add(p));
           if (!bestOriginalTitle) bestOriginalTitle = gamesMap[key].originalTitle;

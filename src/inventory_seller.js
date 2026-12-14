@@ -23,137 +23,71 @@ const SBT_PriceFetcher = (() => {
     return String(appid) + '_' + String(marketHashName);
   }
 
-  function makeSessionCacheKey(appid, marketHashName, country, currency) {
-    return String(country || 'ES').toUpperCase() + '_' + String(currency || 3) + '_' + String(appid) + '_' + String(marketHashName);
-  }
-
-  async function readSessionCache(cacheKey) {
-    if (typeof browser === 'undefined' || !browser.runtime || !browser.runtime.sendMessage) {
-      return null;
-    }
-    try {
-      const resp = await browser.runtime.sendMessage({
-        action: 'SBT_GET_GAMECARD_PRICES_CACHE',
-        keys: [cacheKey]
-      });
-      return (resp && resp.success && resp.prices && resp.prices[cacheKey]) || null;
-    } catch (e) {
-      return null;
-    }
-  }
-
-  function writeSessionCache(cacheKey, data) {
-    if (typeof browser === 'undefined' || !browser.runtime || !browser.runtime.sendMessage) {
-      return;
-    }
-    if (!data || data.status !== 'ok') return;
-    browser.runtime.sendMessage({
-      action: 'SBT_SET_GAMECARD_PRICE_CACHE',
-      key: cacheKey,
-      data,
-      ttlMs: CACHE_TTL_OK_MS
-    }).catch(() => {});
-  }
-
-  function normalizeResult(rawResult) {
+  function normalizeResult(rawResult, fallbackCurrency = 3) {
     if (!rawResult) {
       return {
+        lowestSellCents: 0,
         lowestPriceCents: 0,
         medianPriceCents: 0,
         effectivePriceCents: 0,
         highestBuyCents: 0,
+        qtyAtLowest: null,
+        totalListings: null,
+        currency: fallbackCurrency,
         raw: null,
         status: 'error',
         source: 'error'
       };
     }
 
-    const lowest = rawResult.lowestPriceCents ?? rawResult.lowestSellCents ?? 0;
+    const lowest = rawResult.lowestSellCents ?? rawResult.lowestPriceCents ?? 0;
     const median = rawResult.medianPriceCents ?? 0;
     const effective = lowest > 0 ? lowest : (median > 0 ? median : 0);
 
     return {
+      lowestSellCents: lowest,
       lowestPriceCents: lowest,
       medianPriceCents: median,
       effectivePriceCents: effective,
       highestBuyCents: rawResult.highestBuyCents || 0,
+      qtyAtLowest: rawResult.qtyAtLowest ?? null,
+      totalListings: rawResult.totalListings ?? null,
+      volume: rawResult.volume ?? null,
+      currency: Number(rawResult.currency) || fallbackCurrency,
       raw: rawResult.raw || { source: rawResult.source || 'market' },
       status: rawResult.status || 'ok',
-      source: rawResult.source || 'orderbook'
+      source: rawResult.source || 'orderbook',
+      orderbookRateLimited: Boolean(rawResult.orderbookRateLimited)
     };
   }
 
   async function fetchSingleItemPrice(task) {
-    const sessionKey = makeSessionCacheKey(task.appid, task.marketHashName, task.country, task.currency);
-    const sessionHit = await readSessionCache(sessionKey);
+    const sessionKey = SBT_Utils.makeMarketSessionCacheKey(task.country, task.currency, task.appid, task.marketHashName);
+    const cachedMap = await SBT_Utils.getMarketSessionCache([sessionKey]);
+    const sessionHit = cachedMap[sessionKey];
     if (sessionHit && sessionHit.status === 'ok') {
-      const normalized = normalizeResult(sessionHit);
+      const normalized = normalizeResult(sessionHit, task.currency);
       _cache.set(task.key, normalized);
       return { result: normalized, fromCache: true };
     }
 
-    // 1. Primary: /market/orderbook
-    const ob = await SBT_Utils.fetchMarketOrderbook(task.appid, task.marketHashName, task.currency, 'include');
-    if (ob.rateLimited) {
-      return {
-        result: normalizeResult({ status: 'rate_limited', source: 'rate_limited' }),
-        fromCache: false
-      };
-    }
-    if (ob.result && (ob.result.status === 'ok' || ob.result.status === 'no_listings')) {
-      const normalized = normalizeResult(ob.result);
-      if (normalized.status === 'ok') {
-        _cache.set(task.key, normalized);
-        writeSessionCache(sessionKey, normalized);
-      }
-      return { result: normalized, fromCache: false };
-    }
+    const rawResult = await SBT_Utils.fetchUnifiedMarketPrice({
+      appId: task.appid,
+      marketHashName: task.marketHashName,
+      country: task.country,
+      language: task.language || 'english',
+      expectedCurrency: task.currency,
+      loggedIn: true,
+      credentials: 'include',
+      rateLimitRetryDelayMs: 0
+    });
 
-    // 2. Fallback: /market/priceoverview/
-    const po = await SBT_Utils.fetchPriceOverview(task.appid, task.marketHashName, task.country, task.currency, 'include');
-    if (po.rateLimited) {
-      return {
-        result: normalizeResult({ status: 'rate_limited', source: 'rate_limited' }),
-        fromCache: false
-      };
+    const normalized = normalizeResult(rawResult, task.currency);
+    if (normalized.status === 'ok') {
+      _cache.set(task.key, normalized);
+      SBT_Utils.saveMarketSessionCache(sessionKey, normalized, CACHE_TTL_OK_MS);
     }
-    if (po.result) {
-      const normalized = normalizeResult(po.result);
-      if (normalized.status === 'ok') {
-        _cache.set(task.key, normalized);
-        writeSessionCache(sessionKey, normalized);
-      }
-      return { result: normalized, fromCache: false };
-    }
-
-    // 3. Fallback: Listing page + histogram
-    const listing = await SBT_Utils.fetchListingPriceFallback(
-      task.appid,
-      task.marketHashName,
-      task.country,
-      task.language || 'english',
-      task.currency,
-      'include'
-    );
-    if (listing.rateLimited) {
-      return {
-        result: normalizeResult({ status: 'rate_limited', source: 'rate_limited' }),
-        fromCache: false
-      };
-    }
-    if (listing.result) {
-      const normalized = normalizeResult(listing.result);
-      if (normalized.status === 'ok') {
-        _cache.set(task.key, normalized);
-        writeSessionCache(sessionKey, normalized);
-      }
-      return { result: normalized, fromCache: false };
-    }
-
-    return {
-      result: normalizeResult(null),
-      fromCache: false
-    };
+    return { result: normalized, fromCache: false };
   }
 
   async function fetchPrice(appid, marketHashName, currency = 3, country = 'ES', language = 'english') {
@@ -203,7 +137,9 @@ const SBT_PriceFetcher = (() => {
         notifyListeners(task.key, task.epoch, result);
 
         if (!fromCache && _queue.length > 0) {
-          const waitMs = result.source === 'orderbook' ? ORDERBOOK_DELAY_MS : FALLBACK_DELAY_MS;
+          const waitMs = (result.source === 'orderbook' && !result.orderbookRateLimited)
+            ? ORDERBOOK_DELAY_MS
+            : FALLBACK_DELAY_MS;
           _delayAbortController = new AbortController();
           try {
             await SBT_Utils.delay(waitMs, _delayAbortController.signal);
@@ -266,7 +202,7 @@ const SBT_PriceFetcher = (() => {
       }
     }
 
-    for (const [key] of _pendingTasks.entries()) {
+    for (const key of Array.from(_pendingTasks.keys())) {
       notifyListeners(key, prevEpoch, abortedRes);
     }
   }
@@ -331,6 +267,19 @@ const SBT_InventorySeller = (() => {
     }
   }
 
+  function appendCanceledResults(items, results, onProgress) {
+    let added = 0;
+    for (let j = results.length; j < items.length; j++) {
+      const canceledRes = { success: false, status: 'Canceled by user' };
+      results.push({ item: items[j], ...canceledRes });
+      added++;
+      if (onProgress) {
+        onProgress(j + 1, items.length, items[j], canceledRes);
+      }
+    }
+    return added;
+  }
+
   async function sellBatch(items, sessionId, onProgress, sellDelay = DEFAULT_SELL_DELAY) {
     if (_isSelling) {
       return { total: 0, succeeded: 0, failed: 0, results: [], error: 'Sale in progress' };
@@ -347,13 +296,7 @@ const SBT_InventorySeller = (() => {
     try {
       for (let i = 0; i < items.length; i++) {
         if (signal.aborted) {
-          for (let j = i; j < items.length; j++) {
-            results.push({ item: items[j], success: false, status: 'Canceled by user' });
-            failed++;
-            if (onProgress) {
-              onProgress(j + 1, items.length, items[j], { success: false, status: 'Canceled by user' });
-            }
-          }
+          failed += appendCanceledResults(items, results, onProgress);
           break;
         }
 
@@ -377,13 +320,7 @@ const SBT_InventorySeller = (() => {
       }
     } catch (err) {
       if (err.name === 'AbortError') {
-        for (let j = results.length; j < items.length; j++) {
-          results.push({ item: items[j], success: false, status: 'Canceled by user' });
-          failed++;
-          if (onProgress) {
-            onProgress(j + 1, items.length, items[j], { success: false, status: 'Canceled by user' });
-          }
-        }
+        failed += appendCanceledResults(items, results, onProgress);
       } else {
         console.error('[SBT] Batch selling error:', err);
       }

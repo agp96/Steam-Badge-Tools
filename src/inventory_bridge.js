@@ -99,7 +99,8 @@
         wallet_publisher_fee_percent_default: parseFloat(
           wallet.wallet_publisher_fee_percent_default ?? 0.10
         ),
-        wallet_currency: wallet.wallet_currency || 3
+        wallet_currency: wallet.wallet_currency || 0,
+        wallet_country: wallet.wallet_country || window.g_strCountryCode || ''
       },
       activeInventory: inv ? {
         appid: invAppId,
