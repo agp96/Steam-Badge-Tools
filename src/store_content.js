@@ -27,7 +27,12 @@
     .replace(/\s+/g, ' ')
     .trim();
 
-  const hasTradingCardsInDom = !!document.querySelector('a[href*="category2=29"]');
+  const hasTradingCardsInDom = Boolean(
+    document.querySelector(
+      'a[href*="category2=29"], a[href*="category2%3D29"], #category_block img[src*="ico_cards"], .game_area_details_specs_ctn img[src*="ico_cards"]'
+    )
+  );
+  const isDlcPage = Boolean(document.querySelector('.game_area_dlc_bubble'));
 
   const [odsStatus, fanaticalResponse, marketResponse] = await Promise.all([
     browser.runtime.sendMessage({
@@ -40,17 +45,21 @@
       payload: { appId, cleanTitle }
     }).catch(() => null),
 
-    hasTradingCardsInDom && appId
+    appId && (hasTradingCardsInDom || !isDlcPage)
       ? browser.runtime.sendMessage({
           action: "SBT_GET_CARDS_AND_BOOSTER",
-          appId
+          appId,
+          hasTradingCardsInDom
         }).catch(() => null)
-      : Promise.resolve({ success: true, data: { hasCards: false, totalCards: 0, boosterPrice: null } })
+      : Promise.resolve({ success: true, data: { hasCards: hasTradingCardsInDom, totalCards: 0, boosterPrice: null } })
   ]);
 
   const fanaticalData = (fanaticalResponse && fanaticalResponse.success) ? fanaticalResponse.data : null;
   const marketData = (marketResponse && marketResponse.success && marketResponse.data)
-    ? marketResponse.data
+    ? {
+        ...marketResponse.data,
+        hasCards: Boolean(marketResponse.data.hasCards || hasTradingCardsInDom)
+      }
     : { hasCards: hasTradingCardsInDom, totalCards: 0, boosterPrice: null };
 
   renderStoreBox(fanaticalData, odsStatus || { loaded: false, owned: false }, marketData);
@@ -191,6 +200,11 @@
       }
 
       const priceGroup = el('div', 'sbt-fanatical-price-group');
+      const tooltipParts = [];
+      if (fanatical.lowestPrice) tooltipParts.push(`Historical low on Fanatical: ${fanatical.lowestPrice}`);
+      if (fanatical.voucher) tooltipParts.push(`Voucher: ${fanatical.voucher}`);
+      if (tooltipParts.length > 0) priceGroup.title = tooltipParts.join(' · ');
+
       if (fanatical.isOnSale && fanatical.discountPercent > 0) {
         priceGroup.appendChild(el('span', 'sbt-fanatical-retail', fanatical.retailPrice));
       }
@@ -203,7 +217,9 @@
       linkBtn.href = fanatical.url;
       linkBtn.target = '_blank';
       linkBtn.rel = 'noopener noreferrer';
-      linkBtn.title = 'View deal on Fanatical';
+      linkBtn.title = fanatical.voucher
+        ? `View deal on Fanatical (use code ${fanatical.voucher})`
+        : 'View deal on Fanatical';
       colFanatical.appendChild(linkBtn);
     } else {
       leftBrand.appendChild(el('span', 'sbt-fanatical-no-deal', 'Not available'));

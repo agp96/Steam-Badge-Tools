@@ -3,6 +3,9 @@
  */
 
 const FANATICAL_STORE_ID = "15";
+const ITAD_FANATICAL_SHOP_ID = 6;
+const ITAD_DEFAULT_COUNTRY = "ES";
+const FANATICAL_CACHE_TTL_MS = 60 * 60 * 1000; // 1 hour
 const DEFAULT_USD_TO_EUR = 0.92;
 const ODS_SYNC_INTERVAL_MS = 6 * 60 * 60 * 1000; // Auto-sincronizar OneDrive cada 6 horas
 
@@ -42,7 +45,7 @@ browser.runtime.onMessage.addListener((message) => {
   }
 
   if (message.action === "SBT_GET_CARDS_AND_BOOSTER") {
-    return handleCardsAndBoosterRequest(message.appId).catch((error) => ({
+    return handleCardsAndBoosterRequest(message.appId, Boolean(message.hasTradingCardsInDom)).catch((error) => ({
       success: false,
       error: error.message
     }));
@@ -230,20 +233,93 @@ async function getUsdToEurRate() {
   return DEFAULT_USD_TO_EUR;
 }
 
+function buildFanaticalSearchUrl(gameName) {
+  return gameName
+    ? 'https://www.fanatical.com/en/search?search=' + encodeURIComponent(gameName)
+    : 'https://www.fanatical.com/en/';
+}
+
+async function formatItadPriceEur(priceObj) {
+  if (!priceObj || typeof priceObj.amount !== 'number' || priceObj.amount < 0) return null;
+  if (priceObj.currency === 'EUR') {
+    return priceObj.amount.toFixed(2).replace('.', ',') + '\u20AC';
+  }
+  if (priceObj.currency === 'USD') {
+    const rate = await getUsdToEurRate();
+    return (priceObj.amount * rate).toFixed(2).replace('.', ',') + '\u20AC';
+  }
+  return priceObj.amount.toFixed(2).replace('.', ',') + ' ' + (priceObj.currency || '');
+}
+
+/**
+ * Fetches exact regional EUR Fanatical price (and historical low on Fanatical)
+ * from IsThereAnyDeal's Augmented Steam price endpoint.
+ */
+async function fetchFanaticalFromItad(appId, fallbackTitle = "") {
+  const numericId = parseInt(appId, 10);
+  if (!numericId || Number.isNaN(numericId)) return null;
+
+  const resp = await fetch('https://api.augmentedsteam.com/prices/v2', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      country: ITAD_DEFAULT_COUNTRY,
+      apps: [numericId],
+      shops: [ITAD_FANATICAL_SHOP_ID]
+    })
+  });
+  if (!resp.ok) return null;
+
+  const json = await resp.json().catch(() => null);
+  const entry = json && json.prices && json.prices['app/' + numericId];
+  if (!entry || !entry.current || !entry.current.price) return null;
+
+  const current = entry.current;
+  if (current.shop && current.shop.id !== ITAD_FANATICAL_SHOP_ID) return null;
+
+  const currentPrice = await formatItadPriceEur(current.price);
+  if (!currentPrice) return null;
+
+  const retailPrice = (await formatItadPriceEur(current.regular)) || currentPrice;
+  const discountPercent = Math.round(Number(current.cut || 0));
+
+  let lowestPrice = null;
+  if (entry.lowest && entry.lowest.price && (!entry.lowest.shop || entry.lowest.shop.id === ITAD_FANATICAL_SHOP_ID)) {
+    lowestPrice = await formatItadPriceEur(entry.lowest.price);
+  }
+
+  return {
+    gameName: fallbackTitle,
+    currentPrice,
+    retailPrice,
+    discountPercent,
+    isOnSale: discountPercent > 0,
+    lowestPrice,
+    voucher: current.voucher || null,
+    url: buildFanaticalSearchUrl(fallbackTitle)
+  };
+}
+
 async function handleFanaticalPriceRequest({ appId, cleanTitle }) {
-  const cacheKey = 'sbt_fanatical_eur_' + (appId || cleanTitle.toLowerCase());
+  const cacheKey = 'sbt_fanatical_eur_v3_' + (appId || (cleanTitle || '').toLowerCase());
   try {
     if (browser.storage && browser.storage.session) {
       const cached = await browser.storage.session.get(cacheKey);
-      if (cached[cacheKey] !== undefined) {
-        return { success: true, data: cached[cacheKey] };
+      const entry = cached[cacheKey];
+      if (entry && entry.data && (!entry.expiresAt || Date.now() < entry.expiresAt)) {
+        return { success: true, data: entry.data };
       }
     }
   } catch (e) { /* ignore */ }
 
   let result = null;
+  // Primary: IsThereAnyDeal (exact EUR pricing on Fanatical)
   if (appId) {
-    try { result = await fetchPriceBySteamAppId(appId); } catch (e) {}
+    try { result = await fetchFanaticalFromItad(appId, cleanTitle); } catch (e) {}
+  }
+  // Fallback: CheapShark USD -> EUR conversion
+  if (!result && appId) {
+    try { result = await fetchPriceBySteamAppId(appId, cleanTitle); } catch (e) {}
   }
   if (!result && cleanTitle) {
     try { result = await fetchPriceByTitle(cleanTitle, appId); } catch (e) {}
@@ -253,7 +329,9 @@ async function handleFanaticalPriceRequest({ appId, cleanTitle }) {
   if (result !== null) {
     try {
       if (browser.storage && browser.storage.session) {
-        await browser.storage.session.set({ [cacheKey]: result });
+        await browser.storage.session.set({
+          [cacheKey]: { data: result, expiresAt: Date.now() + FANATICAL_CACHE_TTL_MS }
+        });
       }
     } catch (e) {}
   }
@@ -263,13 +341,13 @@ async function handleFanaticalPriceRequest({ appId, cleanTitle }) {
     : { success: false, error: "Not available on Fanatical" };
 }
 
-async function fetchPriceBySteamAppId(appId) {
+async function fetchPriceBySteamAppId(appId, fallbackTitle) {
   const url = 'https://www.cheapshark.com/api/1.0/games?steamAppID=' + encodeURIComponent(appId);
   const resp = await fetch(url);
   if (!resp.ok) return null;
   const games = await resp.json();
   if (!Array.isArray(games) || games.length === 0) return null;
-  return await fetchDealDetails(games[0].gameID);
+  return await fetchDealDetails(games[0].gameID, fallbackTitle);
 }
 
 async function fetchPriceByTitle(title, originalAppId) {
@@ -286,10 +364,10 @@ async function fetchPriceByTitle(title, originalAppId) {
   });
 
   if (!matched) return null;
-  return await fetchDealDetails(matched.gameID);
+  return await fetchDealDetails(matched.gameID, title);
 }
 
-async function fetchDealDetails(gameID) {
+async function fetchDealDetails(gameID, fallbackTitle = "") {
   const url = 'https://www.cheapshark.com/api/1.0/games?id=' + encodeURIComponent(gameID);
   const resp = await fetch(url);
   if (!resp.ok) return null;
@@ -306,14 +384,17 @@ async function fetchDealDetails(gameID) {
 
   const retailEur = (retailUsd * rate).toFixed(2).replace('.', ',');
   const currentEur = (priceUsd * rate).toFixed(2).replace('.', ',');
+  const gameName = (details.info && details.info.title) || fallbackTitle || "";
 
   return {
-    gameName: (details.info && details.info.title) || "",
+    gameName,
     currentPrice: currentEur + '\u20AC',
     retailPrice: retailEur + '\u20AC',
     discountPercent: savings,
     isOnSale: savings > 0,
-    url: 'https://www.cheapshark.com/redirect?dealID=' + encodeURIComponent(fanaticalDeal.dealID)
+    lowestPrice: null,
+    voucher: null,
+    url: buildFanaticalSearchUrl(gameName)
   };
 }
 
@@ -321,135 +402,242 @@ async function fetchDealDetails(gameID) {
 // Lógica de Cromos y Booster Pack (Highest Buy Order en EUR - Definitivo)
 // ──────────────────────────────────────────────
 
-async function handleCardsAndBoosterRequest(appId) {
+const MARKET_ACTION_HEADERS = {
+  'Accept': 'application/json',
+  'x-valve-request-type': 'queryAction'
+};
+
+const CURRENCY_SYMBOLS = {
+  1: '$', 2: '\u00A3', 3: '\u20AC', 4: 'CHF', 5: '\u20BD',
+  6: 'z\u0142', 7: 'R$', 8: '\u00A5', 9: 'kr', 17: 'TL',
+  18: '\u20B4', 19: 'Mex$', 20: 'CDN$', 21: 'A$', 29: 'HK$', 30: 'NT$'
+};
+
+/**
+ * Calls Steam's 2026 Market action endpoint (/market/actions or /market/orderbook).
+ * Returns { ok, status, data } so callers can distinguish rate limits/errors from empty results.
+ */
+async function fetchMarketAction(path, actionName, params, credentials = 'include') {
+  try {
+    const url = 'https://steamcommunity.com' + path
+      + '?q=' + encodeURIComponent(actionName)
+      + '&qp=' + encodeURIComponent(JSON.stringify(params));
+    const resp = await fetch(url, { credentials, headers: MARKET_ACTION_HEADERS });
+    if (!resp.ok) {
+      return { ok: false, status: resp.status, data: null };
+    }
+    const json = await resp.json().catch(() => null);
+    if (!json || typeof json !== 'object') {
+      return { ok: false, status: resp.status, data: null };
+    }
+    return { ok: true, status: resp.status, data: json.data ?? null };
+  } catch (err) {
+    return { ok: false, status: 0, data: null };
+  }
+}
+
+/**
+ * Formats a minor-unit price from Steam's orderbook into EUR (converting USD when needed).
+ */
+async function formatOrderbookAmount(minorAmount, eCurrency) {
+  if (typeof minorAmount !== 'number' || minorAmount <= 0) return null;
+
+  if (eCurrency === 3 || !eCurrency) {
+    return (minorAmount / 100).toFixed(2).replace('.', ',') + '\u20AC';
+  }
+  if (eCurrency === 1) {
+    const rate = await getUsdToEurRate();
+    return ((minorAmount / 100) * rate).toFixed(2).replace('.', ',') + '\u20AC';
+  }
+
+  const symbol = CURRENCY_SYMBOLS[eCurrency] || '';
+  const formatted = (minorAmount / 100).toFixed(2).replace('.', ',');
+  return symbol ? (formatted + symbol) : formatted;
+}
+
+/**
+ * Parses a price string like "$0.18" or "0,18€" from Search results into EUR fallback text.
+ */
+async function formatSearchSubtotalFallback(strSubtotal, eCurrency) {
+  if (!strSubtotal || typeof strSubtotal !== 'string') return null;
+  const cleaned = strSubtotal.replace(/[^0-9.,]/g, '');
+  if (!cleaned) return null;
+
+  const lastComma = cleaned.lastIndexOf(',');
+  const lastDot = cleaned.lastIndexOf('.');
+  let standard = cleaned;
+  if (lastComma !== -1 && lastDot !== -1) {
+    standard = lastComma > lastDot
+      ? cleaned.replace(/\./g, '').replace(',', '.')
+      : cleaned.replace(/,/g, '');
+  } else if (lastComma !== -1) {
+    standard = cleaned.replace(',', '.');
+  }
+
+  const value = parseFloat(standard);
+  if (Number.isNaN(value) || value <= 0) return null;
+
+  if (eCurrency === 3 || strSubtotal.includes('\u20AC')) {
+    return value.toFixed(2).replace('.', ',') + '\u20AC (sell)';
+  }
+  if (eCurrency === 1 || strSubtotal.includes('$')) {
+    const rate = await getUsdToEurRate();
+    return (value * rate).toFixed(2).replace('.', ',') + '\u20AC (sell)';
+  }
+  return strSubtotal + ' (sell)';
+}
+
+async function handleCardsAndBoosterRequest(appId, hasTradingCardsInDom = false) {
   if (!appId) return { success: false };
 
-  const cacheKey = 'sbt_market_buyorder_v5_' + appId;
+  const cacheKey = 'sbt_market_buyorder_v6_' + appId;
   try {
     if (browser.storage && browser.storage.session) {
       const cached = await browser.storage.session.get(cacheKey);
-      if (cached[cacheKey] !== undefined) {
-        return { success: true, data: cached[cacheKey] };
+      const entry = cached[cacheKey];
+      if (entry && entry.data && (!entry.expiresAt || Date.now() < entry.expiresAt)) {
+        return {
+          success: true,
+          data: {
+            ...entry.data,
+            hasCards: Boolean(entry.data.hasCards || hasTradingCardsInDom)
+          }
+        };
       }
     }
   } catch (e) { /* ignore */ }
 
-  const cardsUrl = 'https://steamcommunity.com/market/search/render/?query=&start=0&count=1&search_descriptions=0&norender=1&appid=753&category_753_Game%5B%5D=tag_app_' + encodeURIComponent(appId) + '&category_753_cardborder%5B%5D=tag_cardborder_0&category_753_item_class%5B%5D=tag_item_class_2';
-  const boosterUrl = 'https://steamcommunity.com/market/search/render/?query=&start=0&count=1&search_descriptions=0&norender=1&appid=753&category_753_Game%5B%5D=tag_app_' + encodeURIComponent(appId) + '&category_753_item_class%5B%5D=tag_item_class_5';
+  const strAppId = String(appId);
+  const cardsParams = [{
+    appid: 753,
+    filters: {
+      Game: ['app_' + strAppId],
+      cardborder: ['cardborder_0'],
+      item_class: ['item_class_2']
+    },
+    start: 0,
+    count: 1
+  }];
+  const boosterParams = [{
+    appid: 753,
+    filters: {
+      Game: ['app_' + strAppId],
+      item_class: ['item_class_5']
+    },
+    start: 0,
+    count: 1
+  }];
 
-  const [cardsResp, boosterResp] = await Promise.all([
-    fetch(cardsUrl, { credentials: 'include' }).catch(() => null),
-    fetch(boosterUrl, { credentials: 'include' }).catch(() => null)
-  ]);
+  let cardsRes;
+  let boosterRes = null;
 
-  let totalCards = 0;
-  if (cardsResp && cardsResp.ok) {
-    const cardsJson = await cardsResp.json();
-    totalCards = cardsJson.total_count || 0;
+  if (hasTradingCardsInDom) {
+    [cardsRes, boosterRes] = await Promise.all([
+      fetchMarketAction('/market/actions', 'Search', cardsParams),
+      fetchMarketAction('/market/actions', 'Search', boosterParams)
+    ]);
+  } else {
+    // Only issue booster query if Market confirms this app actually has cards
+    cardsRes = await fetchMarketAction('/market/actions', 'Search', cardsParams);
+    const foundCards = (cardsRes.ok && cardsRes.data && cardsRes.data.total_count) || 0;
+    if (foundCards > 0) {
+      boosterRes = await fetchMarketAction('/market/actions', 'Search', boosterParams);
+    }
   }
+
+  const totalCards = (cardsRes && cardsRes.ok && cardsRes.data && cardsRes.data.total_count) || 0;
 
   let boosterPrice = null;
   let boosterMarketUrl = null;
+  const boosterResults = boosterRes && boosterRes.ok && boosterRes.data && boosterRes.data.results;
 
-  if (boosterResp && boosterResp.ok) {
-    const boosterJson = await boosterResp.json();
-    if (boosterJson.results && boosterJson.results.length > 0) {
-      const item = boosterJson.results[0];
-      const assetDesc = item.asset_description;
-      const marketHashName = (assetDesc && assetDesc.market_hash_name) || item.hash_name || item.name;
+  if (Array.isArray(boosterResults) && boosterResults.length > 0) {
+    const item = boosterResults[0];
+    const assetDesc = item.asset_description;
+    const marketHashName = item.strHash || (assetDesc && assetDesc.market_hash_name) || item.hash_name || item.name;
 
-      if (marketHashName) {
-        // Codificación estricta compatible con las URLs del Mercado de Steam
-        const encodedHash = encodeURIComponent(marketHashName)
-          .replace(/!/g, '%21')
-          .replace(/'/g, '%27')
-          .replace(/\(/g, '%28')
-          .replace(/\)/g, '%29')
-          .replace(/\*/g, '%2A');
+    if (marketHashName) {
+      const encodedHash = encodeURIComponent(marketHashName)
+        .replace(/!/g, '%21')
+        .replace(/'/g, '%27')
+        .replace(/\(/g, '%28')
+        .replace(/\)/g, '%29')
+        .replace(/\*/g, '%2A');
 
-        boosterMarketUrl = 'https://steamcommunity.com/market/listings/753/' + encodedHash;
+      boosterMarketUrl = 'https://steamcommunity.com/market/listings/753/' + encodedHash;
 
-        // 1. Obtener el pedido de compra más alto (highest_buy_order) en Euros
-        const buyOrderPrice = await fetchHighestBuyOrder(boosterMarketUrl);
+      boosterPrice = await fetchHighestBuyOrder(marketHashName);
 
-        if (buyOrderPrice) {
-          boosterPrice = buyOrderPrice;
-        } else if (typeof item.sell_price === 'number' && item.sell_price > 0) {
-          // Fallback: if no buy orders, convert sell_price (USD cents) to EUR
-          const rate = await getUsdToEurRate();
-          const sellEur = ((item.sell_price / 100) * rate).toFixed(2).replace('.', ',');
-          boosterPrice = sellEur + '\u20AC (sell)';
-        }
+      if (!boosterPrice && item.strMinSellSubtotal) {
+        boosterPrice = await formatSearchSubtotalFallback(item.strMinSellSubtotal, item.eCurrency);
+      }
+      if (!boosterPrice && typeof item.sell_price === 'number' && item.sell_price > 0) {
+        const rate = await getUsdToEurRate();
+        const sellEur = ((item.sell_price / 100) * rate).toFixed(2).replace('.', ',');
+        boosterPrice = sellEur + '\u20AC (sell)';
       }
     }
   }
 
   const data = {
-    hasCards: totalCards > 0 || !!boosterPrice,
+    hasCards: totalCards > 0 || !!boosterPrice || hasTradingCardsInDom,
     totalCards,
     boosterPrice,
     boosterMarketUrl
   };
 
-  // Only cache when we have a reliable buy order price AND card count
-  if (boosterPrice && !boosterPrice.includes('(sell)') && data.totalCards > 0) {
-    try {
-      if (browser.storage && browser.storage.session) {
-        await browser.storage.session.set({ [cacheKey]: data });
-      }
-    } catch (e) { /* ignore */ }
+  // Cache only when responses succeeded (never cache HTTP 429 or network failures)
+  const searchSucceeded = cardsRes && cardsRes.ok && (!boosterRes || boosterRes.ok);
+  if (searchSucceeded && browser.storage && browser.storage.session) {
+    let ttlMs = 0;
+    if (boosterPrice && !boosterPrice.includes('(sell)') && data.totalCards > 0) {
+      ttlMs = 6 * 60 * 60 * 1000; // 6 hours for complete buy order + card count
+    } else if (!hasTradingCardsInDom && !data.hasCards) {
+      ttlMs = 30 * 60 * 1000; // 30 minutes for confirmed non-card games
+    } else if (data.hasCards && data.totalCards === 0) {
+      ttlMs = 5 * 60 * 1000; // 5 minutes when store indicates cards without market listings yet
+    }
+
+    if (ttlMs > 0) {
+      try {
+        await browser.storage.session.set({
+          [cacheKey]: { data, expiresAt: Date.now() + ttlMs }
+        });
+      } catch (e) { /* ignore */ }
+    }
   }
 
   return { success: true, data };
 }
 
 /**
- * Descarga el listado del Booster Pack, extrae item_nameid con múltiples regex
- * y consulta itemordershistogram con currency=3 (Euros).
+ * Fetches highest buy order (or lowest sell fallback) via Steam's 2026 /market/orderbook endpoint,
+ * falling back to /market/priceoverview if orderbook has no sell price data.
  */
-async function fetchHighestBuyOrder(listingUrl) {
+async function fetchHighestBuyOrder(marketHashName) {
   try {
-    // Primer intento con sesión, segundo sin sesión por si acaso
-    let pageResp = await fetch(listingUrl, { credentials: 'include' }).catch(() => null);
-    if (!pageResp || !pageResp.ok) {
-      pageResp = await fetch(listingUrl, { credentials: 'omit' }).catch(() => null);
-    }
-    if (!pageResp || !pageResp.ok) return null;
-
-    const html = await pageResp.text();
-
-    // 3 formas distintas en las que Steam incrusta el item_nameid en el HTML del listado
-    const match =
-      html.match(/Market_LoadOrderSpread\(\s*(\d+)\s*\)/) ||
-      html.match(/ItemActivityTicker\.Start\(\s*(\d+)\s*\)/) ||
-      html.match(/item_nameid["']?\s*:\s*["']?(\d+)/i);
-
-    if (!match || !match[1]) {
-      console.warn('[SBT] item_nameid not found in:', listingUrl);
-      return null;
+    let obRes = await fetchMarketAction('/market/orderbook', 'Load', [753, marketHashName], 'include');
+    if (!obRes.ok && obRes.status !== 429) {
+      obRes = await fetchMarketAction('/market/orderbook', 'Load', [753, marketHashName], 'omit');
     }
 
-    const itemNameId = match[1];
-    // currency=3 forces Steam to reply in Euros (cents)
-    const histogramUrl = 'https://steamcommunity.com/market/itemordershistogram?country=ES&language=spanish&currency=3&item_nameid=' + itemNameId + '&two_factor=0';
+    const book = obRes.ok && obRes.data && obRes.data.success ? obRes.data.data : null;
+    if (book) {
+      const buyOrderPrice = await formatOrderbookAmount(book.amtMaxBuyOrder, book.eCurrency);
+      if (buyOrderPrice) return buyOrderPrice;
 
-    const histResp = await fetch(histogramUrl, { credentials: 'omit' });
-    if (!histResp.ok) return null;
+      const sellOrderPrice = await formatOrderbookAmount(book.amtMinSellOrder, book.eCurrency);
+      if (sellOrderPrice) return sellOrderPrice + ' (sell)';
+    }
 
-    const histJson = await histResp.json();
-
-    // Priority 1: Direct numeric highest_buy_order (in Euro cents)
-    if (histJson && histJson.highest_buy_order) {
-      const cents = parseInt(histJson.highest_buy_order, 10);
-      if (!isNaN(cents) && cents > 0) {
-        return (cents / 100).toFixed(2).replace('.', ',') + '\u20AC';
+    // Fallback to priceoverview in EUR
+    const poUrl = 'https://steamcommunity.com/market/priceoverview/?country=ES&currency=3&appid=753&market_hash_name=' + encodeURIComponent(marketHashName);
+    const poResp = await fetch(poUrl, { credentials: 'omit' }).catch(() => null);
+    if (poResp && poResp.ok) {
+      const poJson = await poResp.json().catch(() => null);
+      if (poJson && poJson.success && poJson.lowest_price) {
+        return poJson.lowest_price + ' (sell)';
       }
-    }
-
-    // Priority 2: Extract from buy_order_summary text if present
-    if (histJson && histJson.buy_order_summary) {
-      const priceMatch = histJson.buy_order_summary.match(/(\d+[.,]\d+)\s*\u20AC/);
-      if (priceMatch) return priceMatch[1].replace('.', ',') + '\u20AC';
     }
   } catch (err) {
     console.warn('[SBT] Error fetching highest_buy_order:', err);

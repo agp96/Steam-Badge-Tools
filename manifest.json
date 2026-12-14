@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Steam Badge Tools",
-  "version": "1.4.0",
+  "version": "1.7.0",
   "description": "Advanced badge statistics, mass crafting, booster pack intelligence, inventory mass selling, and Fanatical price checker for Steam.",
   "browser_specific_settings": {
     "gecko": {
@@ -21,6 +21,7 @@
   ],
   "host_permissions": [
     "*://steamcommunity.com/*",
+    "https://api.augmentedsteam.com/*",
     "https://www.cheapshark.com/*",
     "https://api.frankfurter.app/*",
     "https://*.onedrive.live.com/*",
