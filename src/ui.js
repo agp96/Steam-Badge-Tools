@@ -9,17 +9,11 @@
 const SBT_UI = (() => {
   'use strict';
 
+  const el = SBT_Utils.el;
   let _panelEl = null;
   let _modalOverlay = null;
   let _currentData = null;
   let _currentCallbacks = null;
-
-  function el(tag, cls, text) {
-    const e = document.createElement(tag);
-    if (cls) e.className = cls;
-    if (text !== undefined) e.textContent = text;
-    return e;
-  }
 
   // ──────────────────────────────────────────────
   // Main Panel
@@ -194,11 +188,13 @@ const SBT_UI = (() => {
 
     // Booster eligible
     const boosterStat = el('div', 'sbt-stat');
-    const boosterCount = data.boosterEligible !== null ? data.boosterEligible : '\u2026';
+    const boosterCount = data.isOwnProfile === false
+      ? '\u2014'
+      : (data.boosterEligible !== null ? data.boosterEligible : '\u2026');
     boosterStat.appendChild(el('span', 'sbt-stat-val', '' + boosterCount));
     boosterStat.appendChild(el('span', 'sbt-stat-key', ' booster eligible'));
     boosterStat.appendChild(el('span', 'sbt-stat-tag', '+' + data.dropBonus.bonusPercent + '% drop rate'));
-    if (data.boosterEligibleList.length > 0) {
+    if (data.isOwnProfile !== false && data.boosterEligibleList.length > 0) {
       const toggle = el('button', 'sbt-inline-toggle', '\u25BE');
       boosterStat.appendChild(toggle);
       const dropdown = buildInlineDropdown(data.boosterEligibleList);
@@ -394,6 +390,9 @@ const SBT_UI = (() => {
 
   function buildCraftRow(data, callbacks) {
     const row = el('div', 'sbt-craft-row');
+    if (data.isOwnProfile === false) {
+      row.style.display = 'none';
+    }
 
     const btn = el('button', 'sbt-btn sbt-btn-craft', '\u2692\uFE0F Craft All (' + data.readyToCraft + ')');
     btn.id = 'sbt-craft-all-btn';
@@ -499,8 +498,10 @@ const SBT_UI = (() => {
 
   function closeModal() {
     if (_modalOverlay) {
-      _modalOverlay.classList.remove('sbt-visible');
-      setTimeout(() => { if (_modalOverlay) _modalOverlay.remove(); }, 200);
+      const overlayToRemove = _modalOverlay;
+      _modalOverlay = null;
+      overlayToRemove.classList.remove('sbt-visible');
+      setTimeout(() => overlayToRemove.remove(), 200);
     }
   }
 

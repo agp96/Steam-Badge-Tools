@@ -67,31 +67,6 @@ const SBT_Crafter = (() => {
     }
   }
 
-  /**
-   * Delays execution for the specified milliseconds.
-   * @param {number} ms
-   * @param {AbortSignal} [signal]
-   * @returns {Promise<void>}
-   */
-  function delay(ms, signal) {
-    return new Promise((resolve, reject) => {
-      const timer = setTimeout(resolve, ms);
-      if (signal) {
-        signal.addEventListener('abort', () => {
-          clearTimeout(timer);
-          reject(new DOMException('Aborted', 'AbortError'));
-        });
-      }
-    });
-  }
-
-  /**
-   * Crafts multiple badges sequentially with a delay between each.
-   * @param {object[]} badgeList - Array of badge objects with appId
-   * @param {function} onProgress - Callback: (current, total, gameName, result)
-   * @param {number} [craftDelay=1500] - Delay in ms between crafts
-   * @returns {Promise<{ total: number, succeeded: number, failed: number, results: object[] }>}
-   */
   async function craftMultiple(badgeList, onProgress, craftDelay = DEFAULT_DELAY) {
     if (_isCrafting) {
       return { total: 0, succeeded: 0, failed: 0, results: [], error: 'Already crafting' };
@@ -115,7 +90,7 @@ const SBT_Crafter = (() => {
         if (signal.aborted) break;
 
         const badge = badgeList[i];
-        const result = await craftBadge(badge.appId, sessionId, 1, !!badge.isFoil);
+        const result = await craftBadge(badge.appId, sessionId, badge.series || 1, !!badge.isFoil);
 
         results.push({ ...result, gameName: badge.gameName, appId: badge.appId });
 
@@ -131,7 +106,7 @@ const SBT_Crafter = (() => {
 
         // Delay between crafts (skip after the last one)
         if (i < badgeList.length - 1 && !signal.aborted) {
-          await delay(craftDelay, signal);
+          await SBT_Utils.delay(craftDelay, signal);
         }
       }
     } catch (err) {

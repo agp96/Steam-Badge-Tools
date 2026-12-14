@@ -11,9 +11,7 @@
 const SBT_Parser = (() => {
   'use strict';
 
-  // Max badge level for normal badges (foil max is 1)
-  const MAX_NORMAL_BADGE_LEVEL = 5;
-  const MAX_FOIL_BADGE_LEVEL = 1;
+  const BADGE_FETCH_CONCURRENCY = 3;
 
   /**
    * Extracts appId from a badge row using multiple link patterns.
@@ -29,8 +27,9 @@ const SBT_Parser = (() => {
 
     const links = row.querySelectorAll('a[href]');
     for (const link of links) {
+      const href = link.getAttribute('href') || link.href || '';
       for (const pattern of patterns) {
-        const m = link.href.match(pattern);
+        const m = href.match(pattern);
         if (m) return parseInt(m[1], 10);
       }
     }
@@ -53,6 +52,7 @@ const SBT_Parser = (() => {
         gameName: '',
         appId: null,
         badgeLevel: 0,
+        series: 1,
         cardsCollected: 0,
         cardsTotal: 0,
         dropsRemaining: 0,
@@ -170,7 +170,12 @@ const SBT_Parser = (() => {
       if (craftBtn) {
         // Trust the presence of Steam's craft button (event/sale badges may exceed level 5)
         badge.isReadyToCraft = true;
-        badge.craftUrl = craftBtn.href || craftBtn.querySelector?.('a')?.href || null;
+        const innerLink = craftBtn.querySelector ? craftBtn.querySelector('a') : null;
+        badge.craftUrl = craftBtn.getAttribute('href') || (innerLink && innerLink.getAttribute('href')) || craftBtn.href || null;
+        if (badge.craftUrl) {
+          const seriesMatch = badge.craftUrl.match(/[?&]series=(\d+)/i);
+          if (seriesMatch) badge.series = parseInt(seriesMatch[1], 10) || 1;
+        }
       }
       // Note: We intentionally do NOT force isReadyToCraft based on card counts alone.
       // If Steam doesn't show the craft button, the badge is not craftable
@@ -258,10 +263,11 @@ const SBT_Parser = (() => {
     const result = { currentXP: 0, neededXP: 100, progress: 0 };
     const level = parseUserLevel();
 
-    const bodyText = document.body.textContent || '';
+    const xpBlock = document.querySelector('.profile_xp_block');
+    const xpText = (xpBlock && xpBlock.textContent) || document.body.textContent || '';
 
     // Strategy 1a: English "XXX XP remaining to reach Level YYY"
-    const remainingMatchEN = bodyText.match(/(\d[\d,]*)\s*XP\s+remaining\s+to\s+reach\s+Level\s+(\d+)/i);
+    const remainingMatchEN = xpText.match(/(\d[\d,]*)\s*XP\s+remaining\s+to\s+reach\s+Level\s+(\d+)/i);
     if (remainingMatchEN) {
       const xpRemaining = parseInt(remainingMatchEN[1].replace(/,/g, ''), 10);
       const costOfCurrentLevel = SBT_Calculator.getXPForLevel(level + 1);
@@ -274,7 +280,7 @@ const SBT_Parser = (() => {
 
     // Strategy 1b: Spanish "XXX XP restantes para alcanzar el nivel YYY"
     // Note: Spanish uses . as thousands separator (e.g. "51.210 XP")
-    const remainingMatchES = bodyText.match(/([\d.]+)\s*XP\s+restantes?\s+para\s+alcanzar\s+e?l?\s*nivel\s+(\d+)/i);
+    const remainingMatchES = xpText.match(/([\d.]+)\s*XP\s+restantes?\s+para\s+alcanzar\s+e?l?\s*nivel\s+(\d+)/i);
     if (remainingMatchES) {
       const xpRemaining = parseInt(remainingMatchES[1].replace(/\./g, ''), 10);
       const costOfCurrentLevel = SBT_Calculator.getXPForLevel(level + 1);
@@ -371,7 +377,8 @@ const SBT_Parser = (() => {
           } else if (name && name.length > 0) {
             const link = item.querySelector('a[href]');
             if (link) {
-              const m = link.href.match(/\/(?:app|gamecards)\/(\d+)/);
+              const href = link.getAttribute('href') || link.href || '';
+              const m = href.match(/\/(?:app|gamecards)\/(\d+)/);
               if (m) games.push({ appId: parseInt(m[1], 10), name });
             } else {
               games.push({ appId: 0, name });
@@ -385,7 +392,8 @@ const SBT_Parser = (() => {
         const links = doc.querySelectorAll('a[href*="/app/"], a[href*="/gamecards/"]');
         const seen = new Set();
         for (const link of links) {
-          const m = link.href.match(/\/(?:app|gamecards)\/(\d+)/);
+          const href = link.getAttribute('href') || link.href || '';
+          const m = href.match(/\/(?:app|gamecards)\/(\d+)/);
           if (m && !seen.has(m[1])) {
             seen.add(m[1]);
             games.push({
@@ -446,7 +454,40 @@ const SBT_Parser = (() => {
     if (customMatch) return { type: 'customurl', id: customMatch[1] };
     const profileMatch = url.match(/\/profiles\/(\d+)\/badges/);
     if (profileMatch) return { type: 'steamid64', id: profileMatch[1] };
+    if (window.location.pathname.startsWith('/my/')) return { type: 'my', id: 'my' };
     return null;
+  }
+
+  /**
+   * Determines whether the current /badges page belongs to the logged-in Steam account.
+   * @returns {boolean}
+   */
+  function isOwnProfile() {
+    if (window.location.pathname.startsWith('/my/')) return true;
+    const cfg = (typeof SBT_Utils !== 'undefined' && SBT_Utils.parseApplicationConfig)
+      ? SBT_Utils.parseApplicationConfig()
+      : { loggedIn: false, steamId: null };
+
+    if (!cfg.loggedIn) return false;
+
+    const pageUser = parseUserId();
+    if (!pageUser) return false;
+    if (pageUser.type === 'steamid64' && cfg.steamId) {
+      return pageUser.id === String(cfg.steamId);
+    }
+
+    const avatarLink = document.querySelector('#global_actions a.user_avatar[href], #account_dropdown a[href*="/id/"], #account_dropdown a[href*="/profiles/"]');
+    const ownHref = avatarLink ? (avatarLink.getAttribute('href') || avatarLink.href || '') : '';
+    if (pageUser.type === 'customurl' && ownHref) {
+      const m = ownHref.match(/\/id\/([^/]+)/);
+      if (m) return m[1].toLowerCase() === pageUser.id.toLowerCase();
+    }
+    if (pageUser.type === 'steamid64' && ownHref) {
+      const m = ownHref.match(/\/profiles\/(\d+)/);
+      if (m) return m[1] === pageUser.id;
+    }
+
+    return Boolean(document.querySelector('.badge_craft_button'));
   }
 
   /**
@@ -548,23 +589,19 @@ const SBT_Parser = (() => {
 
     if (onProgress) onProgress(pagesProcessed, totalPages);
 
-    // Fetch all other pages
-    for (let p = 1; p <= totalPages; p++) {
-      if (fetchedPages.has(p)) continue;
-      fetchedPages.add(p);
-
+    // Fetch all other pages in bounded parallel batches
+    let nextPage = 1;
+    async function fetchSinglePage(p) {
       try {
         const response = await fetch(baseUrl + '?p=' + p, {
           credentials: 'include'
         });
-
-        if (!response.ok) continue;
+        if (!response.ok) return;
 
         const html = await response.text();
         const parser = new DOMParser();
         const doc = parser.parseFromString(html, 'text/html');
 
-        // Update totalPages if the fetched page reveals more pages
         const detectedTotal = detectTotalPages(doc);
         if (detectedTotal > totalPages) {
           totalPages = detectedTotal;
@@ -580,6 +617,21 @@ const SBT_Parser = (() => {
       }
     }
 
+    async function worker() {
+      while (nextPage <= totalPages) {
+        const p = nextPage++;
+        if (fetchedPages.has(p)) continue;
+        fetchedPages.add(p);
+        await fetchSinglePage(p);
+      }
+    }
+
+    const workers = [];
+    for (let i = 0; i < BADGE_FETCH_CONCURRENCY; i++) {
+      workers.push(worker());
+    }
+    await Promise.all(workers);
+
     return allBadges;
   }
 
@@ -592,6 +644,7 @@ const SBT_Parser = (() => {
     parseXPProgress,
     parseSessionId,
     parseUserId,
+    isOwnProfile,
     parsePagination,
     fetchBoosterEligibleGames
   };

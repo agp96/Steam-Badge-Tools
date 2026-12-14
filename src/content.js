@@ -9,6 +9,7 @@
   'use strict';
 
   // 1. Parse page-level data (level, XP — only need current page for these)
+  const ownProfile = SBT_Parser.isOwnProfile();
   const userLevel = SBT_Parser.parseUserLevel();
   const totalXP = SBT_Parser.parseTotalXP();
   const xpProgress = SBT_Parser.parseXPProgress();
@@ -25,6 +26,7 @@
   // 2. Show initial panel with loading state
   const dropBonus = SBT_Booster.calculateDropBonus(userLevel);
   const data = {
+    isOwnProfile: ownProfile,
     totalBadges: 0,
     readyToCraft: 0,
     readyToCraftList: [],
@@ -33,7 +35,7 @@
     xpProgress,
     levelAfterCraft: userLevel,
     levelsGained: 0,
-    boosterEligible: null,
+    boosterEligible: ownProfile ? null : 0,
     boosterEligibleList: [],
     dropBonus,
     loadingBadges: true
@@ -97,41 +99,43 @@
 
   SBT_UI.updatePanel(data, { onCraftAll: handleCraftAll });
 
-  // 6. Fetch booster eligible games
-  try {
-    const boosterData = await SBT_Parser.fetchBoosterEligibleGames();
-    data.boosterEligible = boosterData.count;
+  // 6. Fetch booster eligible games (only for own profile)
+  if (ownProfile) {
+    try {
+      const boosterData = await SBT_Parser.fetchBoosterEligibleGames();
+      data.boosterEligible = boosterData.count;
 
-    const badgeInfoByAppId = {};
-    badges.forEach(b => {
-      if (!b.appId) return;
-      if (!badgeInfoByAppId[b.appId] || b.badgeLevel > badgeInfoByAppId[b.appId].level) {
-        badgeInfoByAppId[b.appId] = {
-          level: b.badgeLevel,
-          cardsCollected: b.cardsCollected || 0,
-          cardsTotal: b.cardsTotal || 0
+      const badgeInfoByAppId = {};
+      badges.forEach(b => {
+        if (!b.appId) return;
+        if (!badgeInfoByAppId[b.appId] || b.badgeLevel > badgeInfoByAppId[b.appId].level) {
+          badgeInfoByAppId[b.appId] = {
+            level: b.badgeLevel,
+            cardsCollected: b.cardsCollected || 0,
+            cardsTotal: b.cardsTotal || 0
+          };
+        }
+      });
+
+      data.boosterEligibleList = boosterData.games.map(g => {
+        const info = badgeInfoByAppId[g.appId] || {};
+        return {
+          gameName: g.name,
+          badgeLevel: info.level || 0,
+          cardsCollected: info.cardsCollected || 0,
+          cardsTotal: info.cardsTotal || 0
         };
-      }
-    });
+      });
 
-    data.boosterEligibleList = boosterData.games.map(g => {
-      const info = badgeInfoByAppId[g.appId] || {};
-      return {
-        gameName: g.name,
-        badgeLevel: info.level || 0,
-        cardsCollected: info.cardsCollected || 0,
-        cardsTotal: info.cardsTotal || 0
-      };
-    });
-
-    SBT_UI.updatePanel(data, { onCraftAll: handleCraftAll });
-  } catch (err) {
-    console.error('[SBT] Failed to fetch booster data:', err);
+      SBT_UI.updatePanel(data, { onCraftAll: handleCraftAll });
+    } catch (err) {
+      console.error('[SBT] Failed to fetch booster data:', err);
+    }
   }
 
   // 7. Craft handler
   async function handleCraftAll() {
-    if (SBT_Crafter.isCrafting()) return;
+    if (!ownProfile || SBT_Crafter.isCrafting()) return;
 
     const results = await SBT_Crafter.craftMultiple(
       readyBadges,
@@ -144,6 +148,7 @@
     SBT_UI.showCraftComplete(results);
 
     if (results.succeeded > 0) {
+      data.readyToCraft = Math.max(0, data.readyToCraft - results.succeeded);
       setTimeout(() => {
         if (confirm('[Steam Badge Tools] Crafted ' + results.succeeded + ' badge(s). Reload to update?')) {
           window.location.reload();

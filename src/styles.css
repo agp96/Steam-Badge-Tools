@@ -312,8 +312,18 @@
   line-height: 1.2;
 }
 
+.sbt-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.1);
+  border-color: var(--sbt-accent);
+}
 .sbt-btn:active { transform: scale(0.97); }
-.sbt-btn:disabled { opacity: 0.45; cursor: not-allowed; transform: none; }
+.sbt-btn-disabled,
+.sbt-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed !important;
+  transform: none;
+  filter: grayscale(0.5);
+}
 
 .sbt-btn-craft {
   background: linear-gradient(135deg, var(--sbt-green), #4a8c22);
@@ -493,11 +503,6 @@
   gap: 8px;
 }
 
-.sbt-btn:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.1);
-  border-color: var(--sbt-accent);
-}
-
 .sbt-btn-sm {
   font-size: 11px;
   padding: 3px 8px;
@@ -537,11 +542,9 @@
   color: var(--sbt-text-muted);
 }
 
-.sbt-btn-disabled,
-.sbt-btn:disabled {
-  opacity: 0.5;
-  cursor: not-allowed !important;
-  filter: grayscale(0.5);
+.sbt-sell-loading-note {
+  margin-left: auto;
+  color: var(--sbt-accent);
 }
 
 /* Selection Mode visual cues on Steam items */
@@ -1031,4 +1034,124 @@
 .sbt-asf-select {
   width: 260px !important;
   cursor: pointer;
+}
+
+/* ==========================================================================
+   Steam Badge Tools — Gamecards Missing Card Prices
+   ========================================================================== */
+
+.sbt-gc-summary {
+  font-family: var(--sbt-font);
+  background: linear-gradient(135deg, var(--sbt-bg-dark) 0%, #151d27 100%);
+  border: 1px solid var(--sbt-border);
+  border-radius: var(--sbt-radius);
+  padding: 6px 10px;
+  margin: 8px 0 10px 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--sbt-text);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.3);
+  box-sizing: border-box;
+}
+
+.sbt-gc-summary-left {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.sbt-gc-summary-status {
+  color: var(--sbt-text);
+}
+
+.sbt-gc-summary-total {
+  color: #a4d007;
+  font-weight: 700;
+}
+
+.badge_card_set_card.unowned {
+  position: relative;
+}
+
+.sbt-gc-grid-badge {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  background: rgba(16, 24, 34, 0.92);
+  color: #a4d007;
+  border: 1px solid #3d5c6e;
+  border-radius: 2px;
+  padding: 2px 6px;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 13px;
+  z-index: 12;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.65);
+  font-family: var(--sbt-font);
+  text-decoration: none !important;
+  pointer-events: auto;
+  transition: border-color 0.15s ease, color 0.15s ease;
+}
+
+.sbt-gc-grid-badge:hover {
+  border-color: var(--sbt-accent);
+  color: #beee11;
+}
+
+.sbt-gc-grid-badge.sbt-gc-loading,
+.sbt-gc-grid-badge.sbt-gc-muted {
+  color: var(--sbt-text-muted);
+  font-weight: 600;
+}
+
+.sbt-gc-grid-badge.sbt-gc-error {
+  color: #ff6b6b;
+  border-color: rgba(196, 59, 49, 0.7);
+}
+
+.sbt-gc-collect-price {
+  margin-top: 4px;
+  font-family: var(--sbt-font);
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--sbt-text);
+  white-space: normal;
+}
+
+.sbt-gc-collect-price.sbt-gc-loading {
+  color: var(--sbt-text-muted);
+}
+
+.sbt-gc-price-label {
+  color: var(--sbt-text-muted);
+}
+
+.sbt-gc-price-val {
+  color: #a4d007;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.sbt-gc-price-val:hover {
+  color: #beee11;
+  text-decoration: underline;
+}
+
+.sbt-gc-price-meta {
+  color: var(--sbt-text-muted);
+  font-size: 11px;
+}
+
+.sbt-gc-price-muted {
+  color: var(--sbt-text-muted);
+  font-style: italic;
+}
+
+.sbt-gc-price-error {
+  color: #ff6b6b;
 }

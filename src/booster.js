@@ -14,15 +14,6 @@ const SBT_Booster = (() => {
   'use strict';
 
   /**
-   * Filters badges to find games eligible for booster packs.
-   * @param {object[]} badges - Array of parsed badge objects
-   * @returns {object[]} Badges that are booster-eligible
-   */
-  function getEligibleGames(badges) {
-    return badges.filter(badge => badge.isBoosterEligible);
-  }
-
-  /**
    * Calculates the booster drop rate multiplier based on Steam level.
    * Every 10 levels adds +20% to the base drop chance.
    * @param {number} level - Current Steam level
@@ -44,31 +35,6 @@ const SBT_Booster = (() => {
   }
 
   /**
-   * Estimates weekly booster pack income (rough approximation).
-   * @param {number} eligibleCount - Number of booster-eligible games
-   * @param {number} level - Current Steam level
-   * @returns {{ estimatedMin: number, estimatedMax: number, description: string }}
-   */
-  function estimateWeeklyBoosters(eligibleCount, level) {
-    if (eligibleCount === 0) {
-      return { estimatedMin: 0, estimatedMax: 0, description: 'No eligible games.' };
-    }
-
-    const { multiplier } = calculateDropBonus(level);
-    const baseRateMin = 0.001;
-    const baseRateMax = 0.005;
-    const estimatedMin = Math.round((eligibleCount * baseRateMin * multiplier) * 100) / 100;
-    const estimatedMax = Math.round((eligibleCount * baseRateMax * multiplier) * 100) / 100;
-
-    const fmt = (n) => n < 1 ? n.toFixed(2) : n.toFixed(1);
-    return {
-      estimatedMin,
-      estimatedMax,
-      description: `~${fmt(estimatedMin)} – ${fmt(estimatedMax)} boosters/week (estimated)`
-    };
-  }
-
-  /**
    * Compares drop bonus between current and target level.
    * @param {number} currentLevel
    * @param {number} targetLevel
@@ -87,9 +53,7 @@ const SBT_Booster = (() => {
   }
 
   return {
-    getEligibleGames,
     calculateDropBonus,
-    estimateWeeklyBoosters,
     compareBonusAtLevel
   };
 })();

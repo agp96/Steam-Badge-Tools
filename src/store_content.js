@@ -6,12 +6,7 @@
 (async function SBT_StoreMain() {
   'use strict';
 
-  function el(tag, cls, text) {
-    const e = document.createElement(tag);
-    if (cls) e.className = cls;
-    if (text !== undefined) e.textContent = text;
-    return e;
-  }
+  const el = SBT_Utils.el;
 
   const pathMatch = window.location.pathname.match(/\/app\/(\d+)/);
   const appId = pathMatch ? pathMatch[1] : null;
@@ -27,6 +22,12 @@
     .replace(/\s+/g, ' ')
     .trim();
 
+  const pageConfig = SBT_Utils.parseApplicationConfig();
+  const storePriceEl = document.querySelector('.game_purchase_price, .discount_final_price');
+  const storePriceCurrency = SBT_Utils.inferCurrencyFromText(storePriceEl ? storePriceEl.textContent : '');
+  const currency = storePriceCurrency || pageConfig.expectedCurrency || 3;
+  const country = pageConfig.country || 'ES';
+
   const hasTradingCardsInDom = Boolean(
     document.querySelector(
       'a[href*="category2=29"], a[href*="category2%3D29"], #category_block img[src*="ico_cards"], .game_area_details_specs_ctn img[src*="ico_cards"]'
@@ -36,20 +37,22 @@
 
   const [odsStatus, fanaticalResponse, marketResponse] = await Promise.all([
     browser.runtime.sendMessage({
-      action: "SBT_CHECK_ODS_GAME",
+      action: 'SBT_CHECK_ODS_GAME',
       rawTitle
     }).catch(() => ({ loaded: false, owned: false })),
 
     browser.runtime.sendMessage({
-      action: "SBT_GET_FANATICAL_PRICE",
-      payload: { appId, cleanTitle }
+      action: 'SBT_GET_FANATICAL_PRICE',
+      payload: { appId, cleanTitle, country, currency }
     }).catch(() => null),
 
     appId && (hasTradingCardsInDom || !isDlcPage)
       ? browser.runtime.sendMessage({
-          action: "SBT_GET_CARDS_AND_BOOSTER",
+          action: 'SBT_GET_CARDS_AND_BOOSTER',
           appId,
-          hasTradingCardsInDom
+          hasTradingCardsInDom,
+          country,
+          currency
         }).catch(() => null)
       : Promise.resolve({ success: true, data: { hasCards: hasTradingCardsInDom, totalCards: 0, boosterPrice: null } })
   ]);
@@ -94,30 +97,30 @@
 
     const controlsRow = el('div', 'sbt-store-ods-controls');
 
-    const linkOneDriveBtn = el('button', 'sbt-ods-action-btn', ods.hasUrl ? '🔄 Sync OneDrive' : '🔗 OneDrive');
-    linkOneDriveBtn.addEventListener('click', async () => {
-      const stored = await browser.storage.local.get('sbt_onedrive_url');
+    const linkDriveBtn = el('button', 'sbt-ods-action-btn', ods.hasUrl ? '🔄 Sync Drive' : '🔗 Drive');
+    linkDriveBtn.addEventListener('click', async () => {
+      const stored = await browser.storage.local.get(['sbt_drive_url', 'sbt_onedrive_url']);
       const url = prompt(
-        'Paste the shared OneDrive link to your .ods file:',
-        stored.sbt_onedrive_url || ''
+        'Paste the shared Drive link to your .ods file:',
+        stored.sbt_drive_url || stored.sbt_onedrive_url || ''
       );
       if (!url) return;
 
-      linkOneDriveBtn.textContent = '⏳...';
+      linkDriveBtn.textContent = '⏳...';
       const res = await browser.runtime.sendMessage({
-        action: "SBT_SYNC_ONEDRIVE_URL",
+        action: 'SBT_SYNC_DRIVE_URL',
         url
       });
 
       if (res && res.success) {
-        const updatedOds = await browser.runtime.sendMessage({ action: "SBT_CHECK_ODS_GAME", rawTitle });
+        const updatedOds = await browser.runtime.sendMessage({ action: 'SBT_CHECK_ODS_GAME', rawTitle });
         renderStoreBox(fanatical, updatedOds, market);
       } else {
         alert(`Could not download from that link (${res?.error || 'Error'}).`);
-        linkOneDriveBtn.textContent = ods.hasUrl ? '🔄 Sync OneDrive' : '🔗 OneDrive';
+        linkDriveBtn.textContent = ods.hasUrl ? '🔄 Sync Drive' : '🔗 Drive';
       }
     });
-    controlsRow.appendChild(linkOneDriveBtn);
+    controlsRow.appendChild(linkDriveBtn);
 
     const fileBtn = el('button', 'sbt-ods-action-btn', '📂 .ODS File');
     const fileInput = document.createElement('input');
@@ -135,11 +138,11 @@
       reader.onload = async () => {
         const base64 = reader.result.split(',')[1];
         const res = await browser.runtime.sendMessage({
-          action: "SBT_PARSE_ODS_BASE64",
+          action: 'SBT_PARSE_ODS_BASE64',
           base64
         });
         if (res && res.success) {
-          const updatedOds = await browser.runtime.sendMessage({ action: "SBT_CHECK_ODS_GAME", rawTitle });
+          const updatedOds = await browser.runtime.sendMessage({ action: 'SBT_CHECK_ODS_GAME', rawTitle });
           renderStoreBox(fanatical, updatedOds, market);
         } else {
           fileBtn.textContent = '⚠️ Error';
@@ -226,7 +229,6 @@
       colFanatical.appendChild(leftBrand);
     }
 
-    // Ensamblar las 3 columnas
     panel.appendChild(colOds);
     panel.appendChild(el('div', 'sbt-store-divider'));
     panel.appendChild(colCards);

@@ -80,7 +80,7 @@ const SBT_ODS = (() => {
       'collector s edition', 'collectors edition', 'standard edition', 'digital deluxe edition',
       'ultimate edition', 'complete edition', 'complete collection', 'anniversary edition',
       'special edition', 'premium edition', 'legacy edition', 'gold edition',
-      'director s cut', 'directors cut', 'vr edition', 'vr'
+      'director s cut', 'directors cut'
     ];
 
     for (const noise of noiseWords) {
@@ -271,9 +271,18 @@ const SBT_ODS = (() => {
       const fileName = decoder.decode(bytes.subarray(cdOffset + 46, cdOffset + 46 + fileNameLen));
 
       if (fileName === 'content.xml') {
+        if (compressedSize === 0xffffffff || localHeaderOffset === 0xffffffff) {
+          throw new Error('Zip64 .ods files are not supported.');
+        }
+        if (localHeaderOffset + 30 > buffer.byteLength) {
+          throw new Error('Corrupt .ods local header.');
+        }
         const localNameLen = view.getUint16(localHeaderOffset + 26, true);
         const localExtraLen = view.getUint16(localHeaderOffset + 28, true);
         const dataStart = localHeaderOffset + 30 + localNameLen + localExtraLen;
+        if (dataStart + compressedSize > buffer.byteLength) {
+          throw new Error('Corrupt .ods entry length.');
+        }
         const compressedData = bytes.subarray(dataStart, dataStart + compressedSize);
 
         if (compressionMethod === 0) return decoder.decode(compressedData);
@@ -294,17 +303,13 @@ const SBT_ODS = (() => {
 
     const chunks = [];
     let totalLen = 0;
-    try {
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        if (value) {
-          chunks.push(value);
-          totalLen += value.byteLength;
-        }
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value) {
+        chunks.push(value);
+        totalLen += value.byteLength;
       }
-    } catch (err) {
-      if (totalLen === 0) throw err;
     }
 
     const combined = new Uint8Array(totalLen);
@@ -340,7 +345,7 @@ const SBT_ODS = (() => {
     const queryNums = (cleanQuery.match(/\d+/g) || []).sort().join(',');
 
     for (const key in gamesMap) {
-      if (key.length >= 6 && cleanQuery.length >= 6) {
+      if (key.length >= 4 && cleanQuery.length >= 4) {
         const shorter = key.length <= cleanQuery.length ? key : cleanQuery;
         const longer = key.length <= cleanQuery.length ? cleanQuery : key;
         const escapedShorter = shorter.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');

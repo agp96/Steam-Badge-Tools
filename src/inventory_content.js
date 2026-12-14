@@ -1,9 +1,9 @@
 /**
  * Steam Badge Tools - Inventory Content Script
- * 
+ *
  * Orchestrates inventory inspection, selection mode, shift-click range selection,
  * bridge communication, and launching the mass sell flow.
- * Queries prices ONLY on-demand when the user opens the "Prepare Sale" modal.
+ * Tracks selected item snapshots across inventory tabs and keys prices by (appid, market_hash_name).
  */
 
 (function SBT_InventoryContent() {
@@ -18,19 +18,17 @@
     items: []
   };
 
-  let _itemDictByAssetId = new Map();
-  let _selectedAssetIds = new Set();
+  const _itemDictByAssetId = new Map();
+  const _selectedItemsMap = new Map(); // assetid -> item snapshot
   let _isSelectMode = false;
   let _lastClickedHolder = null;
 
-  // -------------------------------------------------------------------------
-  // Bridge Communication
-  // -------------------------------------------------------------------------
-
   function requestBridgeData() {
     return new Promise((resolve) => {
+      let timerId = null;
       const handler = (evt) => {
         window.removeEventListener('SBT_RECEIVE_INVENTORY_DATA', handler);
+        if (timerId !== null) clearTimeout(timerId);
         let data = evt.detail;
         if (typeof data === 'string') {
           try {
@@ -44,7 +42,7 @@
       window.addEventListener('SBT_RECEIVE_INVENTORY_DATA', handler);
       window.dispatchEvent(new CustomEvent('SBT_REQUEST_INVENTORY_DATA'));
 
-      setTimeout(() => {
+      timerId = setTimeout(() => {
         window.removeEventListener('SBT_RECEIVE_INVENTORY_DATA', handler);
         resolve(_bridgeData);
       }, 2000);
@@ -53,18 +51,16 @@
 
   async function syncInventoryData() {
     const data = await requestBridgeData();
-    if (data && data.items) {
+    if (data && Array.isArray(data.items)) {
       _bridgeData = data;
-      _itemDictByAssetId.clear();
-      data.items.forEach(item => {
+      data.items.forEach((item) => {
         _itemDictByAssetId.set(String(item.assetid), item);
+        if (_selectedItemsMap.has(String(item.assetid))) {
+          _selectedItemsMap.set(String(item.assetid), item);
+        }
       });
     }
   }
-
-  // -------------------------------------------------------------------------
-  // DOM Inspection & Item Extraction
-  // -------------------------------------------------------------------------
 
   function extractAssetInfoFromElement(elem) {
     if (!elem) return null;
@@ -78,39 +74,42 @@
     if (m) {
       return { appid: m[1], contextid: m[2], assetid: m[3] };
     }
-    // Note: target.rgItem is NOT available in the isolated (content script) world
-    // due to Firefox Xray vision. Item data is obtained via the bridge instead.
     return null;
   }
 
   function getAllVisibleItemHolders() {
     const activeInvDiv = document.querySelector('.inventory_ctn:not([style*="display: none"])') || document.querySelector('#inventories');
     if (!activeInvDiv) return [];
-    return Array.from(activeInvDiv.querySelectorAll('.itemHolder')).filter(h => {
+    return Array.from(activeInvDiv.querySelectorAll('.itemHolder')).filter((h) => {
       return h.offsetParent !== null && h.querySelector('.item');
     });
   }
-
-  // -------------------------------------------------------------------------
-  // Selection Handlers (with Shift+Click)
-  // -------------------------------------------------------------------------
 
   function toggleItemSelection(holder, forceState = null) {
     const info = extractAssetInfoFromElement(holder);
     if (!info) return;
 
-    const isSelected = _selectedAssetIds.has(info.assetid);
+    const isSelected = _selectedItemsMap.has(info.assetid);
     const targetState = forceState !== null ? forceState : !isSelected;
 
     if (targetState) {
-      _selectedAssetIds.add(info.assetid);
+      const itemSnapshot = _itemDictByAssetId.get(info.assetid) || {
+        assetid: info.assetid,
+        appid: info.appid,
+        contextid: info.contextid,
+        amount: 1,
+        name: 'Item ' + info.assetid,
+        market_hash_name: '',
+        marketable: true
+      };
+      _selectedItemsMap.set(info.assetid, itemSnapshot);
       holder.classList.add('sbt-item-selected');
     } else {
-      _selectedAssetIds.delete(info.assetid);
+      _selectedItemsMap.delete(info.assetid);
       holder.classList.remove('sbt-item-selected');
     }
 
-    SBT_InventoryUI.updateToolbarCount(_selectedAssetIds.size);
+    SBT_InventoryUI.updateToolbarCount(_selectedItemsMap.size);
   }
 
   function handleInventoryClickCapture(e) {
@@ -130,7 +129,8 @@
       if (lastIndex !== -1) {
         const start = Math.min(currentIndex, lastIndex);
         const end = Math.max(currentIndex, lastIndex);
-        const shouldSelect = !_selectedAssetIds.has(extractAssetInfoFromElement(holder)?.assetid);
+        const clickedId = extractAssetInfoFromElement(holder)?.assetid;
+        const shouldSelect = !clickedId || !_selectedItemsMap.has(clickedId);
 
         for (let i = start; i <= end; i++) {
           toggleItemSelection(allHolders[i], shouldSelect);
@@ -147,7 +147,7 @@
   function handleSelectAllMarketable() {
     syncInventoryData().then(() => {
       const holders = getAllVisibleItemHolders();
-      holders.forEach(holder => {
+      holders.forEach((holder) => {
         const info = extractAssetInfoFromElement(holder);
         if (!info) return;
         const item = _itemDictByAssetId.get(info.assetid);
@@ -159,9 +159,9 @@
   }
 
   function handleDeselectAll() {
-    _selectedAssetIds.clear();
-    document.querySelectorAll('.sbt-item-selected').forEach(el => {
-      el.classList.remove('sbt-item-selected');
+    _selectedItemsMap.clear();
+    document.querySelectorAll('.sbt-item-selected').forEach((node) => {
+      node.classList.remove('sbt-item-selected');
     });
     SBT_InventoryUI.updateToolbarCount(0);
   }
@@ -179,22 +179,17 @@
     initToolbar();
   }
 
-  // -------------------------------------------------------------------------
-  // Modal & Mass Selling Flow
-  // -------------------------------------------------------------------------
-
   async function handleOpenModal() {
     await syncInventoryData();
-    if (_selectedAssetIds.size === 0) return;
+    if (_selectedItemsMap.size === 0) return;
 
-    // Filter: only include marketable items
     const selectedList = [];
-    _selectedAssetIds.forEach(assetid => {
-      const item = _itemDictByAssetId.get(assetid);
-      if (item) {
-        if (item.marketable === false || item.marketable === 0) return; // Skip non-marketable
-        selectedList.push({ ...item });
+    _selectedItemsMap.forEach((storedItem, assetid) => {
+      const item = _itemDictByAssetId.get(assetid) || storedItem;
+      if (!item || item.marketable === false || item.marketable === 0 || !item.market_hash_name) {
+        return;
       }
+      selectedList.push({ ...item });
     });
 
     if (selectedList.length === 0) {
@@ -202,7 +197,6 @@
       return;
     }
 
-    // Local abort flag scoped to this modal instance (avoids race condition on rapid close/reopen)
     let modalAborted = false;
 
     const modalController = SBT_InventoryUI.showSellModal(
@@ -210,34 +204,46 @@
       _bridgeData.walletInfo,
       {
         onClose: () => {
-          // Abort any ongoing price fetches for this modal instance
           modalAborted = true;
           SBT_PriceFetcher.abortFetching();
         },
         onConfirmSale: (activeRows, callbacks) => {
+          modalAborted = true;
+          SBT_PriceFetcher.abortFetching();
           executeMassSale(activeRows, callbacks);
         }
       }
     );
 
-    const uniqueNames = new Set(selectedList.map(i => i.market_hash_name).filter(Boolean));
+    const uniqueTargets = new Map();
+    for (const item of selectedList) {
+      const appid = String(item.appid || _bridgeData.activeInventory?.appid || '753');
+      const key = appid + '_' + item.market_hash_name;
+      if (!uniqueTargets.has(key)) {
+        uniqueTargets.set(key, { appid, marketHashName: item.market_hash_name });
+      }
+    }
+
     const currency = _bridgeData.walletInfo?.wallet_currency || 3;
     const country = _bridgeData.country || 'ES';
+    const language = _bridgeData.language || 'english';
 
-    // Query prices sequentially with strict rate-limiting (8s per unique item)
     (async () => {
-      for (const marketHashName of uniqueNames) {
-        // Check if modal was closed / fetch was aborted
+      for (const target of uniqueTargets.values()) {
         if (modalAborted) break;
 
-        const sampleItem = selectedList.find(i => i.market_hash_name === marketHashName);
-        const appid = sampleItem?.appid || _bridgeData.activeInventory?.appid || '753';
-        const priceData = await SBT_PriceFetcher.fetchPrice(appid, marketHashName, currency, country);
+        const priceData = await SBT_PriceFetcher.fetchPrice(
+          target.appid,
+          target.marketHashName,
+          currency,
+          country,
+          language
+        );
 
         if (modalAborted) break;
 
         if (priceData && modalController) {
-          modalController.setRowPriceData(marketHashName, priceData);
+          modalController.setRowPriceData(target.appid, target.marketHashName, priceData);
         }
       }
     })();
@@ -250,7 +256,7 @@
       return;
     }
 
-    const itemsToSell = activeRows.map(r => ({
+    const itemsToSell = activeRows.map((r) => ({
       ...r.item,
       priceReceiveCents: r.priceReceiveCents,
       _rowState: r
@@ -262,7 +268,7 @@
       (current, total, item, res) => {
         callbacks.onProgress(current, total, item, res, item._rowState);
         if (res.success) {
-          _selectedAssetIds.delete(item.assetid);
+          _selectedItemsMap.delete(String(item.assetid));
           const holder = document.querySelector('#item' + item.appid + '_' + item.contextid + '_' + item.assetid)?.closest('.itemHolder');
           if (holder) {
             holder.classList.remove('sbt-item-selected');
@@ -271,13 +277,9 @@
       }
     );
 
-    SBT_InventoryUI.updateToolbarCount(_selectedAssetIds.size);
+    SBT_InventoryUI.updateToolbarCount(_selectedItemsMap.size);
     callbacks.onComplete(batchRes);
   }
-
-  // -------------------------------------------------------------------------
-  // Initialization & Event Listeners
-  // -------------------------------------------------------------------------
 
   function initToolbar() {
     const parent = document.querySelector('#inventory_pagecontrols') ||
@@ -287,7 +289,7 @@
 
     SBT_InventoryUI.renderToolbar(parent, {
       isSelectMode: _isSelectMode,
-      selectedCount: _selectedAssetIds.size
+      selectedCount: _selectedItemsMap.size
     }, {
       onToggleSelectMode: handleToggleSelectMode,
       onSelectAllMarketable: handleSelectAllMarketable,

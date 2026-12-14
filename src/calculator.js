@@ -99,55 +99,6 @@ const SBT_Calculator = (() => {
   }
 
   /**
-   * Predicts the level after crafting N badges.
-   * @param {number} currentLevel
-   * @param {number} currentXPInLevel - XP progress toward the next level
-   * @param {number} badgeCount
-   * @returns {{ newLevel: number, newXPInLevel: number, newXPNeeded: number, levelsGained: number, totalXPGained: number }}
-   */
-  function levelAfterCrafting(currentLevel, currentXPInLevel, badgeCount) {
-    const currentTotalXP = totalXPForLevel(currentLevel) + currentXPInLevel;
-    const xpGained = badgeCount * XP_PER_BADGE;
-    const newTotalXP = currentTotalXP + xpGained;
-    const progress = levelProgress(newTotalXP);
-    return {
-      newLevel: progress.level,
-      newXPInLevel: progress.currentXP,
-      newXPNeeded: progress.neededXP,
-      levelsGained: progress.level - currentLevel,
-      totalXPGained: xpGained
-    };
-  }
-
-  /**
-   * Calculates badges needed to reach a target level.
-   * @param {number} currentLevel
-   * @param {number} currentXPInLevel - XP progress toward next level
-   * @param {number} targetLevel
-   * @returns {{ badgesNeeded: number, xpNeeded: number }}
-   */
-  function badgesNeededForLevel(currentLevel, currentXPInLevel, targetLevel) {
-    if (targetLevel <= currentLevel) {
-      return { badgesNeeded: 0, xpNeeded: 0 };
-    }
-
-    const currentTotalXP = totalXPForLevel(currentLevel) + currentXPInLevel;
-    const targetTotalXP = totalXPForLevel(targetLevel);
-    const xpNeeded = targetTotalXP - currentTotalXP;
-    const badgesNeeded = Math.ceil(xpNeeded / XP_PER_BADGE);
-
-    return { badgesNeeded, xpNeeded };
-  }
-
-  /**
-   * Returns the XP needed to go from one level to another.
-   */
-  function xpForLevelRange(fromLevel, toLevel) {
-    if (toLevel <= fromLevel) return 0;
-    return totalXPForLevel(toLevel) - totalXPForLevel(fromLevel);
-  }
-
-  /**
    * Calculates badges needed using the user's TOTAL XP directly.
    * @param {number} totalXP - User's total accumulated XP
    * @param {number} targetLevel - Desired level
@@ -181,11 +132,8 @@ const SBT_Calculator = (() => {
     XP_PER_BADGE,
     getXPForLevel,
     totalXPForLevel,
-    xpForLevelRange,
     levelFromTotalXP,
     levelProgress,
-    levelAfterCrafting,
-    badgesNeededForLevel,
     badgesNeededFromTotalXP,
     levelAfterCraftingFromTotalXP
   };

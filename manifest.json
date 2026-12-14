@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Steam Badge Tools",
-  "version": "1.7.0",
-  "description": "Advanced badge statistics, mass crafting, booster pack intelligence, inventory mass selling, and Fanatical price checker for Steam.",
+  "version": "1.9.0",
+  "description": "Advanced badge statistics, mass crafting, booster pack intelligence, missing card market prices, inventory mass selling, and Fanatical/Drive library checker for Steam.",
   "browser_specific_settings": {
     "gecko": {
       "id": "steambadgetools@agp96",
@@ -24,6 +24,10 @@
     "https://api.augmentedsteam.com/*",
     "https://www.cheapshark.com/*",
     "https://api.frankfurter.app/*",
+    "https://drive.google.com/*",
+    "https://drive.usercontent.google.com/*",
+    "https://docs.google.com/*",
+    "https://*.googleusercontent.com/*",
     "https://*.onedrive.live.com/*",
     "https://onedrive.live.com/*",
     "https://*.1drv.com/*",
@@ -37,6 +41,7 @@
   ],
   "background": {
     "scripts": [
+      "src/shared_utils.js",
       "src/ods_parser.js",
       "src/background.js"
     ]
@@ -45,9 +50,11 @@
     {
       "matches": [
         "*://steamcommunity.com/id/*/badges*",
-        "*://steamcommunity.com/profiles/*/badges*"
+        "*://steamcommunity.com/profiles/*/badges*",
+        "*://steamcommunity.com/my/badges*"
       ],
       "js": [
+        "src/shared_utils.js",
         "src/calculator.js",
         "src/parser.js",
         "src/booster.js",
@@ -67,6 +74,7 @@
         "*://steamcommunity.com/profiles/*/inventory*"
       ],
       "js": [
+        "src/shared_utils.js",
         "src/inventory_fees.js",
         "src/inventory_seller.js",
         "src/inventory_ui.js",
@@ -90,9 +98,26 @@
     },
     {
       "matches": [
+        "*://steamcommunity.com/id/*/gamecards/*",
+        "*://steamcommunity.com/profiles/*/gamecards/*",
+        "*://steamcommunity.com/my/gamecards/*"
+      ],
+      "js": [
+        "src/shared_utils.js",
+        "src/inventory_fees.js",
+        "src/gamecards_content.js"
+      ],
+      "css": [
+        "src/styles.css"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
         "*://store.steampowered.com/app/*"
       ],
       "js": [
+        "src/shared_utils.js",
         "src/store_content.js"
       ],
       "css": [
