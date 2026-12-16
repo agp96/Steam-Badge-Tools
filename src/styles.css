@@ -1017,8 +1017,14 @@
 }
 
 /* ==========================================================================
-   Steam Badge Tools — Gamecards Missing Card Prices
+   Steam Badge Tools — Gamecards Market Prices
    ========================================================================== */
+
+.badge_card_set_cards.sbt-gc-grid-flex {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+}
 
 .sbt-gc-summary {
   font-family: var(--sbt-font);
@@ -1054,6 +1060,28 @@
   font-weight: 700;
 }
 
+.sbt-gc-card-price {
+  margin-top: 2px;
+  font-family: var(--sbt-font);
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--sbt-text);
+  white-space: normal;
+  overflow-wrap: break-word;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.sbt-gc-card-price.sbt-gc-loading {
+  color: var(--sbt-text-muted);
+}
+
+.sbt-gc-card-price .sbt-gc-price-meta {
+  display: inline-block;
+  max-width: 100%;
+  overflow-wrap: break-word;
+}
+
 .sbt-gc-collect-price {
   margin-top: 4px;
   font-family: var(--sbt-font);
@@ -1064,10 +1092,6 @@
 }
 
 .sbt-gc-collect-price.sbt-gc-loading {
-  color: var(--sbt-text-muted);
-}
-
-.sbt-gc-price-label {
   color: var(--sbt-text-muted);
 }
 

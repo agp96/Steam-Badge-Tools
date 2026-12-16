@@ -237,18 +237,23 @@ const SBT_Utils = (() => {
     };
   }
 
+  function toFiniteNumber(value) {
+    if (value === null || value === undefined || value === '') return NaN;
+    const num = Number(value);
+    return Number.isFinite(num) ? num : NaN;
+  }
+
   function parseOrderbookBook(book, fallbackCurrency = 3) {
     if (!book || typeof book !== 'object') return null;
 
     const currency = Number(book.eCurrency) || fallbackCurrency;
-    let minSell = (typeof book.amtMinSellOrder === 'number' && book.amtMinSellOrder > 0)
-      ? book.amtMinSellOrder
-      : 0;
+    const rawMinSell = toFiniteNumber(book.amtMinSellOrder);
+    let minSell = rawMinSell > 0 ? rawMinSell : 0;
 
     let qtyAtLowest = null;
     if (Array.isArray(book.rgCompactSellOrders) && book.rgCompactSellOrders.length >= 2) {
-      const firstPrice = Number(book.rgCompactSellOrders[0]) || 0;
-      const firstQty = Number(book.rgCompactSellOrders[1]) || 0;
+      const firstPrice = toFiniteNumber(book.rgCompactSellOrders[0]) || 0;
+      const firstQty = toFiniteNumber(book.rgCompactSellOrders[1]) || 0;
       if (minSell <= 0 && firstPrice > 0) {
         minSell = firstPrice;
       }
@@ -257,10 +262,10 @@ const SBT_Utils = (() => {
       }
     }
 
-    const totalListings = typeof book.cSellOrders === 'number' ? book.cSellOrders : null;
-    const highestBuyCents = (typeof book.amtMaxBuyOrder === 'number' && book.amtMaxBuyOrder > 0)
-      ? book.amtMaxBuyOrder
-      : 0;
+    const rawTotal = toFiniteNumber(book.cSellOrders);
+    const totalListings = rawTotal >= 0 ? rawTotal : null;
+    const rawMaxBuy = toFiniteNumber(book.amtMaxBuyOrder);
+    const highestBuyCents = rawMaxBuy > 0 ? rawMaxBuy : 0;
 
     if (minSell > 0) {
       return {
@@ -400,6 +405,18 @@ const SBT_Utils = (() => {
     return match && match[1] ? match[1] : null;
   }
 
+  function extractTotalListingsFromSummary(summaryHtml) {
+    if (!summaryHtml || typeof summaryHtml !== 'string') return null;
+    const matches = summaryHtml.match(/market_commodity_orders_header_promote[^>]*>\s*([^<]+?)\s*</gi);
+    if (!matches || matches.length < 2) return null;
+    const firstMatch = matches[0].match(/>\s*([^<]+?)\s*</);
+    if (!firstMatch || !firstMatch[1]) return null;
+    const raw = firstMatch[1].trim();
+    if (!/^\d(?:[\d.,\s\u00A0]*\d)?$/.test(raw)) return null;
+    const parsed = parseInt(raw.replace(/\D/g, ''), 10);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+  }
+
   async function fetchListingPriceFallback(appId, marketHashName, country = 'ES', language = 'english', currency = 3, credentials = 'include') {
     const listingUrl = buildMarketListingUrl(appId, marketHashName);
     try {
@@ -414,6 +431,7 @@ const SBT_Utils = (() => {
       const html = await resp.text();
       let lowestCents = 0;
       let qtyAtLowest = null;
+      let totalListings = null;
       let highestBuyCents = 0;
 
       const itemId = extractItemNameIdFromHtml(html);
@@ -438,6 +456,7 @@ const SBT_Utils = (() => {
             if (hist.highest_buy_order) {
               highestBuyCents = parseInt(hist.highest_buy_order, 10) || 0;
             }
+            totalListings = extractTotalListingsFromSummary(hist.sell_order_summary);
             if (Array.isArray(hist.sell_order_graph) && hist.sell_order_graph.length > 0) {
               const firstPoint = hist.sell_order_graph[0];
               if (lowestCents <= 0 && typeof firstPoint[0] === 'number') {
@@ -491,7 +510,7 @@ const SBT_Utils = (() => {
             medianPriceCents: lowestCents,
             currency: Number(currency) || 3,
             qtyAtLowest,
-            totalListings: null,
+            totalListings,
             highestBuyCents,
             source: 'listing_page'
           }
@@ -540,6 +559,25 @@ const SBT_Utils = (() => {
     }).catch(() => {});
   }
 
+  function mergeListingCounts(baseResult, listingResult) {
+    if (!baseResult || !listingResult || listingResult.status !== 'ok') return baseResult;
+    const mergedQty = (typeof baseResult.qtyAtLowest === 'number' && baseResult.qtyAtLowest > 0)
+      ? baseResult.qtyAtLowest
+      : listingResult.qtyAtLowest;
+    const mergedTotal = (typeof baseResult.totalListings === 'number' && baseResult.totalListings > 0)
+      ? baseResult.totalListings
+      : listingResult.totalListings;
+    const mergedBuy = baseResult.highestBuyCents > 0
+      ? baseResult.highestBuyCents
+      : (listingResult.highestBuyCents || 0);
+    return {
+      ...baseResult,
+      qtyAtLowest: mergedQty,
+      totalListings: mergedTotal,
+      highestBuyCents: mergedBuy
+    };
+  }
+
   async function fetchUnifiedMarketPrice({
     appId = 753,
     marketHashName,
@@ -548,28 +586,42 @@ const SBT_Utils = (() => {
     expectedCurrency = 3,
     loggedIn = true,
     credentials = 'include',
-    rateLimitRetryDelayMs = 2500
+    rateLimitRetryDelayMs = 2500,
+    retryOrderbook = false,
+    preferListingCounts = false
   }) {
     let backupOrderbook = null;
-    const ob = await fetchMarketOrderbook(appId, marketHashName, expectedCurrency, credentials);
+    let ob = await fetchMarketOrderbook(appId, marketHashName, expectedCurrency, credentials);
 
     if (ob.rateLimited) {
       if (rateLimitRetryDelayMs > 0) {
         await delay(rateLimitRetryDelayMs);
+        const obRetry = await fetchMarketOrderbook(appId, marketHashName, expectedCurrency, credentials);
+        if (!obRetry.rateLimited && obRetry.result) {
+          ob = obRetry;
+        }
       }
-      const poAfter429 = await fetchPriceOverview(appId, marketHashName, country, expectedCurrency, credentials);
-      if (poAfter429.result) {
-        return { ...poAfter429.result, orderbookRateLimited: true };
+      if (ob.rateLimited) {
+        const poAfter429 = await fetchPriceOverview(appId, marketHashName, country, expectedCurrency, credentials);
+        if (poAfter429.result) {
+          return { ...poAfter429.result, orderbookRateLimited: true };
+        }
+        return {
+          status: 'rate_limited',
+          lowestSellCents: 0,
+          medianPriceCents: 0,
+          highestBuyCents: 0,
+          currency: expectedCurrency,
+          source: 'rate_limited',
+          orderbookRateLimited: true
+        };
       }
-      return {
-        status: 'rate_limited',
-        lowestSellCents: 0,
-        medianPriceCents: 0,
-        highestBuyCents: 0,
-        currency: expectedCurrency,
-        source: 'rate_limited',
-        orderbookRateLimited: true
-      };
+    } else if (!ob.result && retryOrderbook) {
+      await delay(500);
+      const obRetry = await fetchMarketOrderbook(appId, marketHashName, expectedCurrency, credentials);
+      if (!obRetry.rateLimited && obRetry.result) {
+        ob = obRetry;
+      }
     }
 
     if (ob.result) {
@@ -579,6 +631,24 @@ const SBT_Utils = (() => {
         && ob.rawCurrency !== expectedCurrency;
 
       if (!currencyMismatchLoggedOut) {
+        if (
+          preferListingCounts
+          && ob.result.status === 'ok'
+          && ob.result.qtyAtLowest == null
+          && ob.result.totalListings == null
+        ) {
+          const listing = await fetchListingPriceFallback(
+            appId,
+            marketHashName,
+            country,
+            language,
+            expectedCurrency,
+            credentials
+          );
+          if (listing.result) {
+            return mergeListingCounts(ob.result, listing.result);
+          }
+        }
         return ob.result;
       }
       backupOrderbook = ob.result;
@@ -596,6 +666,23 @@ const SBT_Utils = (() => {
       };
     }
     if (po.result && (po.result.status === 'no_listings' || po.result.lowestSellCents > 0 || po.result.medianPriceCents > 0)) {
+      if (
+        preferListingCounts
+        && po.result.status === 'ok'
+        && (po.result.qtyAtLowest == null || po.result.totalListings == null)
+      ) {
+        const listing = await fetchListingPriceFallback(
+          appId,
+          marketHashName,
+          country,
+          language,
+          expectedCurrency,
+          credentials
+        );
+        if (listing.result) {
+          return mergeListingCounts(po.result, listing.result);
+        }
+      }
       return po.result;
     }
 
@@ -652,6 +739,7 @@ const SBT_Utils = (() => {
     fetchMarketOrderbook,
     fetchPriceOverview,
     extractItemNameIdFromHtml,
+    extractTotalListingsFromSummary,
     fetchListingPriceFallback,
     makeMarketSessionCacheKey,
     getMarketSessionCache,
