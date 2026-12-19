@@ -10,6 +10,8 @@ const FANATICAL_STORE_ID = '15';
 const ITAD_FANATICAL_SHOP_ID = 6;
 const ITAD_DEFAULT_COUNTRY = 'ES';
 const FANATICAL_CACHE_TTL_MS = 60 * 60 * 1000; // 1 hour
+const APP_META_CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
+const APP_META_EMPTY_TTL_MS = 30 * 60 * 1000; // 30 minutes
 const FX_CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
 const DEFAULT_USD_TO_EUR = 0.92;
 const ODS_SYNC_INTERVAL_MS = 6 * 60 * 60 * 1000; // Auto-sync Drive every 6 hours
@@ -58,6 +60,13 @@ browser.runtime.onMessage.addListener((message) => {
       message.country,
       message.currency
     ).catch((error) => ({
+      success: false,
+      error: error.message
+    }));
+  }
+
+  if (message.action === 'SBT_GET_APP_METADATA') {
+    return handleAppMetadataRequest(message.appId).catch((error) => ({
       success: false,
       error: error.message
     }));
@@ -350,79 +359,278 @@ async function formatItadPrice(priceObj, targetCurrency = 3) {
   return priceObj.amount.toFixed(2).replace('.', ',') + ' ' + (priceObj.currency || '');
 }
 
-async function fetchFanaticalFromItad(appId, fallbackTitle = '', country = ITAD_DEFAULT_COUNTRY, targetCurrency = 3) {
-  const numericId = parseInt(appId, 10);
-  if (!numericId || Number.isNaN(numericId)) return null;
+function parseItadBundles(entry, rawBundles) {
+  const bundlesList = Array.isArray(rawBundles) ? rawBundles : [];
+  const now = Date.now();
+  const activeBundles = [];
+  const pastBundles = [];
+
+  for (const b of bundlesList) {
+    if (!b || typeof b !== 'object') continue;
+    const expiryMs = b.expiry ? Date.parse(b.expiry) : NaN;
+    const isActive = !b.expiry || (Number.isFinite(expiryMs) && expiryMs > now);
+    const item = {
+      title: typeof b.title === 'string' && b.title.trim() ? b.title.trim() : 'Bundle',
+      store: (b.page && typeof b.page.name === 'string') ? b.page.name.trim() : '',
+      url: sanitizeHttpUrl(b.details) || sanitizeHttpUrl(b.url),
+      expiry: typeof b.expiry === 'string' ? b.expiry : null,
+      expiryMs: Number.isFinite(expiryMs) ? expiryMs : 0
+    };
+    if (isActive) {
+      activeBundles.push(item);
+    } else {
+      pastBundles.push(item);
+    }
+  }
+
+  pastBundles.sort((a, b) => b.expiryMs - a.expiryMs);
+
+  const reportedTotal = (entry && typeof entry.bundled === 'number' && Number.isFinite(entry.bundled) && entry.bundled >= 0)
+    ? Math.round(entry.bundled)
+    : 0;
+  const totalCount = Math.max(reportedTotal, activeBundles.length + pastBundles.length);
+  const infoUrl = sanitizeHttpUrl(entry && entry.urls && entry.urls.info)
+    || sanitizeHttpUrl(entry && entry.urls && entry.urls.history);
+
+  const stripExpiryMs = (b) => ({ title: b.title, store: b.store, url: b.url, expiry: b.expiry });
+
+  return {
+    totalCount,
+    activeCount: activeBundles.length,
+    activeBundles: activeBundles.slice(0, 3).map(stripExpiryMs),
+    latestPast: pastBundles[0] ? stripExpiryMs(pastBundles[0]) : null,
+    infoUrl
+  };
+}
+
+async function fetchItadPricesPayload(appId, country = ITAD_DEFAULT_COUNTRY, shops = null) {
+  const body = {
+    country: country || ITAD_DEFAULT_COUNTRY,
+    apps: [appId]
+  };
+  if (Array.isArray(shops) && shops.length > 0) {
+    body.shops = shops;
+  }
 
   const resp = await fetch('https://api.augmentedsteam.com/prices/v2', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      country: country || ITAD_DEFAULT_COUNTRY,
-      apps: [numericId],
-      shops: [ITAD_FANATICAL_SHOP_ID]
-    })
+    body: JSON.stringify(body)
   });
   if (!resp.ok) return null;
 
   const json = await resp.json().catch(() => null);
-  const entry = json && json.prices && json.prices['app/' + numericId];
-  if (!entry || !entry.current || !entry.current.price) return null;
+  return (json && typeof json === 'object') ? json : null;
+}
 
-  const current = entry.current;
-  if (current.shop && current.shop.id !== ITAD_FANATICAL_SHOP_ID) return null;
+async function parseItadBestPrices(entry, targetCurrency) {
+  if (!entry || typeof entry !== 'object') return null;
 
-  const currentPrice = await formatItadPrice(current.price, targetCurrency);
-  if (!currentPrice) return null;
-
-  const retailPrice = (await formatItadPrice(current.regular, targetCurrency)) || currentPrice;
-  const discountPercent = Math.round(Number(current.cut || 0));
-
-  let lowestPrice = null;
-  if (entry.lowest && entry.lowest.price && (!entry.lowest.shop || entry.lowest.shop.id === ITAD_FANATICAL_SHOP_ID)) {
-    lowestPrice = await formatItadPrice(entry.lowest.price, targetCurrency);
+  let current = null;
+  if (entry.current && entry.current.price) {
+    const price = await formatItadPrice(entry.current.price, targetCurrency);
+    if (price) {
+      const regular = (await formatItadPrice(entry.current.regular, targetCurrency)) || price;
+      const cut = Math.round(Number(entry.current.cut || 0));
+      current = {
+        price,
+        regular,
+        cut,
+        shop: (entry.current.shop && typeof entry.current.shop.name === 'string')
+          ? entry.current.shop.name.trim()
+          : '',
+        voucher: (typeof entry.current.voucher === 'string' && entry.current.voucher.trim())
+          ? entry.current.voucher.trim()
+          : null,
+        url: sanitizeHttpUrl(entry.current.url)
+      };
+    }
   }
 
-  return {
-    gameName: fallbackTitle,
-    currentPrice,
-    retailPrice,
-    discountPercent,
-    isOnSale: discountPercent > 0,
-    lowestPrice,
-    voucher: current.voucher || null,
-    url: buildFanaticalSearchUrl(fallbackTitle)
-  };
+  let lowest = null;
+  if (entry.lowest && entry.lowest.price) {
+    const price = await formatItadPrice(entry.lowest.price, targetCurrency);
+    if (price) {
+      const cut = Math.round(Number(entry.lowest.cut || 0));
+      lowest = {
+        price,
+        cut,
+        shop: (entry.lowest.shop && typeof entry.lowest.shop.name === 'string')
+          ? entry.lowest.shop.name.trim()
+          : '',
+        timestamp: typeof entry.lowest.timestamp === 'string' ? entry.lowest.timestamp : null
+      };
+    }
+  }
+
+  const infoUrl = sanitizeHttpUrl(entry.urls && entry.urls.info);
+  const historyUrl = sanitizeHttpUrl(entry.urls && entry.urls.history) || infoUrl;
+
+  if (!current && !lowest) return null;
+  return { current, lowest, infoUrl, historyUrl };
+}
+
+async function fetchFanaticalFromItad(appId, fallbackTitle = '', country = ITAD_DEFAULT_COUNTRY, targetCurrency = 3) {
+  const numericId = parseInt(appId, 10);
+  if (!numericId || Number.isNaN(numericId)) return null;
+
+  const [fanJson, allJson] = await Promise.all([
+    fetchItadPricesPayload(numericId, country, [ITAD_FANATICAL_SHOP_ID]).catch(() => null),
+    fetchItadPricesPayload(numericId, country, null).catch(() => null)
+  ]);
+
+  const key = 'app/' + numericId;
+  const fanEntry = fanJson && fanJson.prices && fanJson.prices[key];
+  const allEntry = allJson && allJson.prices && allJson.prices[key];
+
+  const bundleSourceJson = allJson || fanJson;
+  const bundleSourceEntry = allEntry || fanEntry;
+  const bundles = (bundleSourceEntry || (bundleSourceJson && Array.isArray(bundleSourceJson.bundles)))
+    ? parseItadBundles(bundleSourceEntry, bundleSourceJson && bundleSourceJson.bundles)
+    : null;
+
+  const bestPrices = await parseItadBestPrices(allEntry, targetCurrency);
+
+  let deal = null;
+  const dealEntry = fanEntry || (allEntry && allEntry.current && allEntry.current.shop && allEntry.current.shop.id === ITAD_FANATICAL_SHOP_ID ? allEntry : null);
+  const current = dealEntry && dealEntry.current;
+  if (current && current.price && (!current.shop || current.shop.id === ITAD_FANATICAL_SHOP_ID)) {
+    const currentPrice = await formatItadPrice(current.price, targetCurrency);
+    if (currentPrice) {
+      const retailPrice = (await formatItadPrice(current.regular, targetCurrency)) || currentPrice;
+      const discountPercent = Math.round(Number(current.cut || 0));
+
+      let lowestPrice = null;
+      if (dealEntry.lowest && dealEntry.lowest.price && (!dealEntry.lowest.shop || dealEntry.lowest.shop.id === ITAD_FANATICAL_SHOP_ID)) {
+        lowestPrice = await formatItadPrice(dealEntry.lowest.price, targetCurrency);
+      }
+
+      deal = {
+        gameName: fallbackTitle,
+        currentPrice,
+        retailPrice,
+        discountPercent,
+        isOnSale: discountPercent > 0,
+        lowestPrice,
+        voucher: current.voucher || null,
+        url: buildFanaticalSearchUrl(fallbackTitle)
+      };
+    }
+  }
+
+  if (!deal && !bundles && !bestPrices) return null;
+  return { deal, bundles, bestPrices };
 }
 
 async function handleFanaticalPriceRequest({ appId, cleanTitle, country = ITAD_DEFAULT_COUNTRY, currency = 3 }) {
   const safeCountry = String(country || ITAD_DEFAULT_COUNTRY).toUpperCase();
   const targetCurrency = Number(currency) || SBT_Utils.inferCurrencyFromCountry(safeCountry);
-  const cacheKey = 'sbt_fanatical_v4_' + safeCountry + '_' + targetCurrency + '_' + (appId || (cleanTitle || '').toLowerCase());
+  const cacheKey = 'sbt_fanatical_v6_' + safeCountry + '_' + targetCurrency + '_' + (appId || (cleanTitle || '').toLowerCase());
 
   const cachedEntry = await readSessionTtlEntry(cacheKey);
   if (cachedEntry && cachedEntry.data) {
     return { success: true, data: cachedEntry.data };
   }
 
-  let result = null;
+  let itadResult = null;
   if (appId) {
-    try { result = await fetchFanaticalFromItad(appId, cleanTitle, safeCountry, targetCurrency); } catch (e) {}
-  }
-  if (!result && appId) {
-    try { result = await fetchPriceBySteamAppId(appId, cleanTitle, targetCurrency); } catch (e) {}
-  }
-  if (!result && cleanTitle) {
-    try { result = await fetchPriceByTitle(cleanTitle, appId, targetCurrency); } catch (e) {}
+    try { itadResult = await fetchFanaticalFromItad(appId, cleanTitle, safeCountry, targetCurrency); } catch (e) {}
   }
 
-  if (result !== null) {
-    await writeSessionTtlEntry(cacheKey, { data: result }, FANATICAL_CACHE_TTL_MS);
+  let deal = itadResult ? itadResult.deal : null;
+  const bundles = itadResult ? itadResult.bundles : null;
+  const bestPrices = itadResult ? itadResult.bestPrices : null;
+
+  if (!deal && appId) {
+    try { deal = await fetchPriceBySteamAppId(appId, cleanTitle, targetCurrency); } catch (e) {}
+  }
+  if (!deal && cleanTitle) {
+    try { deal = await fetchPriceByTitle(cleanTitle, appId, targetCurrency); } catch (e) {}
   }
 
-  return result
-    ? { success: true, data: result }
-    : { success: false, error: 'Not available on Fanatical' };
+  if (deal !== null || bundles !== null || bestPrices !== null) {
+    const data = { deal, bundles, bestPrices };
+    await writeSessionTtlEntry(cacheKey, { data }, FANATICAL_CACHE_TTL_MS);
+    return { success: true, data };
+  }
+
+  return { success: false, error: 'Not available on Fanatical' };
+}
+
+// ──────────────────────────────────────────────
+// HowLongToBeat & OpenCritic (via Augmented Steam App API)
+// ──────────────────────────────────────────────
+
+function sanitizeHttpUrl(rawUrl) {
+  if (typeof rawUrl !== 'string' || !rawUrl.trim()) return null;
+  try {
+    const parsed = new URL(rawUrl.trim());
+    return (parsed.protocol === 'https:' || parsed.protocol === 'http:') ? parsed.href : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+function parsePositiveMinutes(value) {
+  const num = Number(value);
+  return Number.isFinite(num) && num > 0 ? Math.round(num) : null;
+}
+
+async function handleAppMetadataRequest(appId) {
+  const numericId = parseInt(appId, 10);
+  if (!numericId || Number.isNaN(numericId)) {
+    return { success: false, error: 'Invalid appId' };
+  }
+
+  const cacheKey = 'sbt_app_meta_v1_' + numericId;
+  const cachedEntry = await readSessionTtlEntry(cacheKey);
+  if (cachedEntry && cachedEntry.data) {
+    return { success: true, data: cachedEntry.data };
+  }
+
+  const resp = await fetch('https://api.augmentedsteam.com/app/' + numericId + '/v2');
+  if (!resp.ok) {
+    return { success: false, error: 'HTTP ' + resp.status };
+  }
+
+  const json = await resp.json().catch(() => null);
+  if (!json || typeof json !== 'object') {
+    return { success: false, error: 'Invalid response' };
+  }
+
+  let hltb = null;
+  if (json.hltb && typeof json.hltb === 'object') {
+    const story = parsePositiveMinutes(json.hltb.story);
+    const extras = parsePositiveMinutes(json.hltb.extras);
+    const complete = parsePositiveMinutes(json.hltb.complete);
+    const url = sanitizeHttpUrl(json.hltb.url);
+    if (story || extras || complete || url) {
+      hltb = { story, extras, complete, url };
+    }
+  }
+
+  let opencritic = null;
+  const rawOc = json.reviews && json.reviews.opencritic;
+  if (rawOc && typeof rawOc === 'object' && rawOc.score !== null && rawOc.score !== undefined && rawOc.score !== '') {
+    const score = Number(rawOc.score);
+    if (Number.isFinite(score) && score >= 0 && score <= 100) {
+      opencritic = {
+        score: Math.round(score),
+        verdict: typeof rawOc.verdict === 'string' ? rawOc.verdict.trim() : '',
+        url: sanitizeHttpUrl(rawOc.url)
+      };
+    }
+  }
+
+  const data = { hltb, opencritic };
+  const hasUsefulData = Boolean((hltb && (hltb.story || hltb.extras || hltb.complete)) || opencritic);
+  await writeSessionTtlEntry(
+    cacheKey,
+    { data },
+    hasUsefulData ? APP_META_CACHE_TTL_MS : APP_META_EMPTY_TTL_MS
+  );
+
+  return { success: true, data };
 }
 
 async function fetchPriceBySteamAppId(appId, fallbackTitle, targetCurrency = 3) {
@@ -508,7 +716,7 @@ async function handleCardsAndBoosterRequest(
 
   const safeCountry = String(country || ITAD_DEFAULT_COUNTRY).toUpperCase();
   const targetCurrency = Number(currency) || SBT_Utils.inferCurrencyFromCountry(safeCountry);
-  const cacheKey = 'sbt_market_buyorder_v7_' + safeCountry + '_' + targetCurrency + '_' + appId;
+  const cacheKey = 'sbt_market_buyorder_v8_' + safeCountry + '_' + targetCurrency + '_' + appId;
 
   const cachedEntry = await readSessionTtlEntry(cacheKey);
   if (cachedEntry && cachedEntry.data) {
@@ -560,6 +768,8 @@ async function handleCardsAndBoosterRequest(
 
   const totalCards = (cardsRes && cardsRes.ok && cardsRes.data && cardsRes.data.total_count) || 0;
   let boosterPrice = null;
+  let boosterBuyOrderCount = null;
+  let boosterTotalBuyOrders = null;
   let boosterMarketUrl = null;
   const boosterResults = boosterRes && boosterRes.ok && boosterRes.data && boosterRes.data.results;
 
@@ -570,7 +780,12 @@ async function handleCardsAndBoosterRequest(
 
     if (marketHashName) {
       boosterMarketUrl = SBT_Utils.buildMarketListingUrl(753, marketHashName);
-      boosterPrice = await fetchBoosterMarketPrice(marketHashName, safeCountry, targetCurrency);
+      const boosterInfo = await fetchBoosterMarketPrice(marketHashName, safeCountry, targetCurrency);
+      if (boosterInfo) {
+        boosterPrice = boosterInfo.price;
+        boosterBuyOrderCount = boosterInfo.buyOrderCount;
+        boosterTotalBuyOrders = boosterInfo.totalBuyOrders;
+      }
 
       if (!boosterPrice && typeof item.sell_price === 'number' && item.sell_price > 0) {
         const formatted = await formatAmountForTarget(item.sell_price, item.eCurrency || 1, targetCurrency);
@@ -583,6 +798,8 @@ async function handleCardsAndBoosterRequest(
     hasCards: totalCards > 0 || Boolean(boosterPrice) || hasTradingCardsInDom,
     totalCards,
     boosterPrice,
+    boosterBuyOrderCount,
+    boosterTotalBuyOrders,
     boosterMarketUrl
   };
 
@@ -605,6 +822,42 @@ async function handleCardsAndBoosterRequest(
   return { success: true, data };
 }
 
+function parseTopOrderQty(orders, targetPrice) {
+  if (!Array.isArray(orders) || orders.length < 2) return null;
+  const firstPrice = Number(orders[0]);
+  const firstQty = Number(orders[1]);
+  const target = Number(targetPrice);
+  if (Number.isFinite(firstPrice) && Number.isFinite(firstQty) && firstPrice === target && firstQty > 0) {
+    return Math.round(firstQty);
+  }
+  return null;
+}
+
+async function buildBoosterInfoFromBook(book, targetCurrency) {
+  const buyOrderPrice = await formatAmountForTarget(Number(book.amtMaxBuyOrder), book.eCurrency, targetCurrency);
+  if (buyOrderPrice) {
+    const rawTotalBuy = book.cBuyOrders !== null && book.cBuyOrders !== undefined && book.cBuyOrders !== ''
+      ? Number(book.cBuyOrders)
+      : NaN;
+    return {
+      price: buyOrderPrice,
+      buyOrderCount: parseTopOrderQty(book.rgCompactBuyOrders, book.amtMaxBuyOrder),
+      totalBuyOrders: Number.isFinite(rawTotalBuy) && rawTotalBuy >= 0 ? Math.round(rawTotalBuy) : null
+    };
+  }
+
+  const sellOrderPrice = await formatAmountForTarget(Number(book.amtMinSellOrder), book.eCurrency, targetCurrency);
+  if (sellOrderPrice) {
+    return {
+      price: sellOrderPrice + ' (sell)',
+      buyOrderCount: null,
+      totalBuyOrders: null
+    };
+  }
+
+  return null;
+}
+
 async function fetchBoosterMarketPrice(marketHashName, country, targetCurrency) {
   try {
     let obRes = await SBT_Utils.fetchMarketAction('/market/orderbook', 'Load', [753, marketHashName], 'include');
@@ -617,24 +870,22 @@ async function fetchBoosterMarketPrice(marketHashName, country, targetCurrency) 
     const convertibleCurrency = bookCurrency === Number(targetCurrency) || (bookCurrency === 1 && Number(targetCurrency) === 3);
 
     if (book && (!bookCurrency || convertibleCurrency)) {
-      const buyOrderPrice = await formatAmountForTarget(book.amtMaxBuyOrder, book.eCurrency, targetCurrency);
-      if (buyOrderPrice) return buyOrderPrice;
-
-      const sellOrderPrice = await formatAmountForTarget(book.amtMinSellOrder, book.eCurrency, targetCurrency);
-      if (sellOrderPrice) return sellOrderPrice + ' (sell)';
+      const info = await buildBoosterInfoFromBook(book, targetCurrency);
+      if (info) return info;
     }
 
     const po = await SBT_Utils.fetchPriceOverview(753, marketHashName, country, targetCurrency, 'omit');
     if (po.result && po.result.status === 'ok' && po.result.lowestSellCents > 0) {
-      return SBT_Utils.formatPriceMinorUnits(po.result.lowestSellCents, targetCurrency) + ' (sell)';
+      return {
+        price: SBT_Utils.formatPriceMinorUnits(po.result.lowestSellCents, targetCurrency) + ' (sell)',
+        buyOrderCount: null,
+        totalBuyOrders: null
+      };
     }
 
     if (book) {
-      const buyOrderPrice = await formatAmountForTarget(book.amtMaxBuyOrder, book.eCurrency, targetCurrency);
-      if (buyOrderPrice) return buyOrderPrice;
-
-      const sellOrderPrice = await formatAmountForTarget(book.amtMinSellOrder, book.eCurrency, targetCurrency);
-      if (sellOrderPrice) return sellOrderPrice + ' (sell)';
+      const info = await buildBoosterInfoFromBook(book, targetCurrency);
+      if (info) return info;
     }
   } catch (err) {
     console.warn('[SBT] Error fetching booster price:', err);

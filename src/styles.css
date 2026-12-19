@@ -827,7 +827,8 @@
 }
 
 /* ==========================================================================
-   Steam Store: Compact 3-Column Panel (Library .ODS | Cards | Fanatical)
+   Steam Store: Single-Row 7-Block Panel
+   .ODS | Cards & Booster | Best/Low | Fanatical | Bundles | Main | OpenCritic
    ========================================================================== */
 
 .sbt-store-panel {
@@ -836,37 +837,134 @@
   border: 1px solid var(--sbt-border);
   border-radius: var(--sbt-radius);
   margin: 0 0 10px 0;
+  width: 100%;
+  max-width: 100%;
   display: flex;
-  align-items: center;
+  flex-direction: row;
+  align-items: stretch;
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
   color: var(--sbt-text);
   box-sizing: border-box;
   overflow: hidden;
 }
 
-.sbt-store-half {
-  flex: 1;
-  padding: 5px 10px;
+.sbt-store-col {
+  flex: 1 1 auto;
+  padding: 8px 9px;
   display: flex;
   flex-direction: column;
   justify-content: center;
-  gap: 1px;
+  gap: 4px;
   box-sizing: border-box;
   min-width: 0;
 }
 
-.sbt-store-half-row {
-  flex-direction: row;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+.sbt-store-col-ods {
+  flex: 1.5 1 auto;
 }
 
-.sbt-fanatical-inline-left {
+.sbt-store-col-cards {
+  flex: 1.25 1 auto;
+}
+
+.sbt-store-col-best {
+  flex: 0.9 0 auto;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 8px 7px;
+  gap: 4px;
+}
+
+.sbt-best-row {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  white-space: nowrap;
+  line-height: 1.2;
+}
+
+.sbt-best-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--sbt-text-muted);
+}
+
+.sbt-best-current {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--sbt-price);
+  text-decoration: none;
+}
+
+.sbt-best-low {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--sbt-accent);
+  text-decoration: none;
+}
+
+a.sbt-best-link {
+  text-decoration: underline;
+}
+
+a.sbt-best-current:hover {
+  color: var(--sbt-price-hover);
+}
+
+a.sbt-best-low:hover {
+  color: var(--sbt-accent-hover);
+}
+
+.sbt-store-col-fanatical {
+  flex: 0.95 0 auto;
+  align-items: center;
+  text-align: center;
+  padding: 8px 7px;
+}
+
+.sbt-fanatical-top-row {
+  flex-wrap: nowrap;
+}
+
+.sbt-store-col-bundles {
+  flex: 0.72 0 auto;
+  align-items: center;
+  text-align: center;
+  padding: 8px 7px;
+}
+
+.sbt-store-col-hltb {
+  flex: 0.65 0 auto;
+  align-items: center;
+  text-align: center;
+  padding: 8px 7px;
+}
+
+.sbt-store-col-opencritic {
+  flex: 0.78 0 auto;
+  align-items: center;
+  text-align: center;
+  padding: 8px 7px;
+}
+
+.sbt-store-meta-row {
   display: flex;
   align-items: center;
-  gap: 7px;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 4px;
   min-width: 0;
+  line-height: 1.2;
+}
+
+.sbt-fanatical-bottom-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 3px 5px;
+  min-width: 0;
+  line-height: 1.2;
 }
 
 .sbt-store-divider {
@@ -874,31 +972,204 @@
   background: var(--sbt-border);
   align-self: stretch;
   opacity: 0.7;
+  flex-shrink: 0;
 }
 
 .sbt-fanatical-brand-tag {
   background: #ff6a00;
   color: #ffffff;
   font-weight: 800;
-  font-size: 10px;
-  letter-spacing: 0.5px;
-  padding: 2px 6px;
+  font-size: 10.5px;
+  letter-spacing: 0.2px;
+  padding: 1px 4px;
   border-radius: 2px;
   flex-shrink: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.sbt-bundle-brand-tag {
+  background: #334e68;
+  color: #d9e6f2;
+  font-weight: 800;
+  font-size: 10.5px;
+  letter-spacing: 0.2px;
+  padding: 1px 4px;
+  border-radius: 2px;
+  flex-shrink: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.sbt-bundle-tag-active {
+  background: #4c6b22;
+  color: #beee11;
+}
+
+.sbt-bundle-status {
+  font-size: 13.5px;
+  font-weight: 700;
+  line-height: 1.15;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+a.sbt-bundle-status:hover {
+  text-decoration: underline;
+}
+
+.sbt-bundle-active {
+  color: var(--sbt-price);
+}
+
+.sbt-bundle-past {
+  color: var(--sbt-accent);
+}
+
+.sbt-bundle-none-link {
+  text-decoration: none;
+}
+
+.sbt-bundle-none-link:hover {
+  text-decoration: underline;
+}
+
+.sbt-oc-brand-tag {
+  background: #2f4b66;
+  color: #e4eef7;
+  font-weight: 800;
+  font-size: 10.5px;
+  letter-spacing: 0.2px;
+  padding: 1px 4px;
+  border-radius: 2px;
+  flex-shrink: 0;
+  max-width: 100%;
+  box-sizing: border-box;
 }
 
 .sbt-store-ods-status {
-  font-size: 12px;
+  font-size: 12.5px;
   font-weight: 600;
   color: var(--sbt-text-bright);
+  line-height: 1.25;
+  white-space: normal;
+  overflow-wrap: break-word;
+}
+
+.sbt-store-col-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--sbt-text-muted);
   line-height: 1.2;
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+}
+
+.sbt-store-col-value {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 2px 4px;
+  min-width: 0;
+  line-height: 1.2;
 }
 
 .sbt-status-owned {
   color: var(--sbt-price) !important;
+}
+
+.sbt-ods-tags {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+}
+
+.sbt-ods-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 6px;
+  border-radius: 3px;
+  font-size: 11.5px;
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: 0.2px;
+  white-space: nowrap;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  color: #ffffff;
+}
+
+.sbt-plat-steam {
+  background: #102e4d;
+  border-color: #3f7ab0;
+  color: #d8ecff;
+}
+
+.sbt-plat-epic {
+  background: #0d0d0d;
+  border-color: #5a5a5a;
+  color: #f5f5f5;
+}
+
+.sbt-plat-gog {
+  background: #7b2cbf;
+  border-color: #a864e6;
+  color: #ffffff;
+}
+
+.sbt-plat-xbox {
+  background: #107c10;
+  border-color: #3ea83e;
+  color: #ffffff;
+}
+
+.sbt-plat-rockstar {
+  background: #f4a200;
+  border-color: #ffd166;
+  color: #141414;
+}
+
+.sbt-plat-battlenet {
+  background: #0074e0;
+  border-color: #4ea5f5;
+  color: #ffffff;
+}
+
+.sbt-plat-meta {
+  background: #0668e1;
+  border-color: #5ca2ff;
+  color: #ffffff;
+}
+
+.sbt-plat-ea {
+  background: #d92b2b;
+  border-color: #ff6b6b;
+  color: #ffffff;
+}
+
+.sbt-plat-ubisoft {
+  background: #1e3a8a;
+  border-color: #5b7fe0;
+  color: #ffffff;
+}
+
+.sbt-plat-amazon {
+  background: #00a8e1;
+  border-color: #64d2ff;
+  color: #0b1926;
+}
+
+.sbt-plat-indiegala {
+  background: #c81e51;
+  border-color: #f05d88;
+  color: #ffffff;
+}
+
+.sbt-plat-default {
+  background: #3d5c6e;
+  border-color: #668fa6;
+  color: #ffffff;
 }
 
 .sbt-status-not-owned {
@@ -912,7 +1183,8 @@
 .sbt-store-ods-controls {
   display: flex;
   align-items: center;
-  gap: 10px;
+  flex-wrap: wrap;
+  gap: 2px 6px;
   line-height: 1.2;
 }
 
@@ -920,13 +1192,14 @@
   background: none;
   border: none;
   color: var(--sbt-accent);
-  font-size: 11px;
+  font-size: 11.5px;
   font-family: var(--sbt-font);
   cursor: pointer;
   padding: 0;
   display: inline-flex;
   align-items: center;
-  gap: 3px;
+  gap: 2px;
+  white-space: nowrap;
 }
 
 .sbt-ods-action-btn:hover {
@@ -937,48 +1210,56 @@
 .sbt-fanatical-discount {
   background: #4c6b22;
   color: #beee11;
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 700;
-  padding: 2px 5px;
+  padding: 1px 4px;
   border-radius: 2px;
+  flex-shrink: 0;
 }
 
 .sbt-fanatical-price-group {
   display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  line-height: 1.05;
+  align-items: baseline;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 2px 4px;
+  min-width: 0;
+  line-height: 1.15;
 }
 
 .sbt-fanatical-retail {
-  font-size: 9px;
+  font-size: 11px;
   color: var(--sbt-text-muted);
   text-decoration: line-through;
 }
 
 .sbt-fanatical-current {
-  font-size: 13px;
+  font-size: 15px;
   font-weight: 700;
   color: var(--sbt-text-bright);
+  text-decoration: none;
 }
 
-.sbt-fanatical-action-btn {
-  text-decoration: none !important;
-  padding: 3px 8px;
-  font-size: 11px;
-  flex-shrink: 0;
+.sbt-fanatical-current-link {
+  color: var(--sbt-price);
+  text-decoration: underline;
 }
 
-.sbt-fanatical-no-deal {
-  font-size: 11px;
+.sbt-fanatical-current-link:hover {
+  color: var(--sbt-price-hover);
+}
+
+.sbt-store-na {
+  font-size: 12px;
   color: var(--sbt-text-muted);
   font-style: italic;
 }
 
 .sbt-store-cards-info {
-  font-size: 11px;
-  line-height: 1.2;
+  font-size: 12px;
+  line-height: 1.25;
   color: var(--sbt-text);
+  white-space: nowrap;
 }
 
 .sbt-cards-yes {
@@ -1001,9 +1282,80 @@
   color: var(--sbt-price-hover);
 }
 
+.sbt-booster-qty {
+  color: var(--sbt-text-muted);
+  font-weight: 600;
+}
+
+.sbt-hltb-link,
+.sbt-hltb-val {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--sbt-accent);
+  text-decoration: none;
+}
+
+.sbt-hltb-link:hover {
+  color: var(--sbt-accent-hover);
+  text-decoration: underline;
+}
+
+.sbt-oc-val-row {
+  align-items: center;
+}
+
+.sbt-oc-score {
+  font-size: 18px;
+  font-weight: 800;
+  line-height: 1.1;
+  text-decoration: none;
+}
+
+a.sbt-oc-score:hover {
+  text-decoration: underline;
+}
+
+.sbt-oc-mighty {
+  color: #ffb703;
+}
+
+.sbt-oc-strong {
+  color: var(--sbt-price);
+}
+
+.sbt-oc-fair {
+  color: var(--sbt-accent);
+}
+
+.sbt-oc-weak {
+  color: var(--sbt-error);
+}
+
+.sbt-oc-neutral {
+  color: var(--sbt-text-bright);
+}
+
 @media (max-width: 700px) {
   .sbt-store-panel {
     flex-direction: column;
+  }
+  .sbt-store-col-best,
+  .sbt-store-col-fanatical,
+  .sbt-store-col-bundles,
+  .sbt-store-col-hltb,
+  .sbt-store-col-opencritic {
+    align-items: flex-start;
+    text-align: left;
+  }
+  .sbt-store-meta-row,
+  .sbt-fanatical-bottom-row,
+  .sbt-store-col-value,
+  .sbt-fanatical-price-group {
+    justify-content: flex-start;
+  }
+  .sbt-best-row,
+  .sbt-store-cards-info {
+    white-space: normal;
   }
   .sbt-store-divider {
     height: 1px;

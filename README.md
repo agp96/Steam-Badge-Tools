@@ -1,6 +1,6 @@
 # Steam Badge Tools
 
-A Firefox WebExtension (Manifest V3) providing badge analytics, level/XP calculation, sequential mass badge crafting, booster pack eligibility insights, missing card lowest sell prices on gamecard pages, Steam Trade Matcher (STM) bot card lookup with optional local ArchiSteamFarm (ASF) integration, inventory mass selling with Steam fee calculations, and a compact Steam Store panel for trading card/booster pack prices, Fanatical deals, and `.ods` game library checks.
+A Firefox WebExtension (Manifest V3) providing badge analytics, level/XP calculation, sequential mass badge crafting, booster pack eligibility insights, trading card lowest sell prices on gamecard pages, Steam Trade Matcher (STM) bot card lookup with optional local ArchiSteamFarm (ASF) integration, inventory mass selling with Steam fee calculations, and a single-row Steam Store panel with `.ods` game library tags, trading card/booster pack prices & buy order counts, IsThereAnyDeal best/low prices & bundles, Fanatical deals, HowLongToBeat durations, and OpenCritic scores.
 
 ## Features
 
@@ -23,8 +23,8 @@ Injects a collapsible **Steam Badge Tools** panel directly on your Steam Badges 
 
 ### 2. Steam Gamecards Pages (`steamcommunity.com/id/*/gamecards/*`, `steamcommunity.com/profiles/*/gamecards/*`, `steamcommunity.com/my/gamecards/*`)
 Displays the lowest active sell price for every trading card (owned and unowned) directly below each card's subtitle in the badge grid, as well as in the cards-to-collect list:
-- **Orderbook-First Price Lookup**: Queries Steam's `/market/orderbook` endpoint using your active session (with `/market/priceoverview/` and listing histogram fallbacks) to show each card's lowest sell price, quantity available at that price, and total active listings (prioritizing missing cards and deduplicating shared cards).
-- **Estimated Missing & Full Set Totals**: Aggregates the lowest sell prices of missing cards and the full set into a summary bar above the card grid with session caching (`10m` TTL) and a manual refresh button.
+- **Orderbook-First Price Lookup**: Queries Steam's `/market/orderbook` endpoint using your active session (with retry plus `/market/priceoverview/` and listing histogram fallbacks, including `totalListings` parsing from `sell_order_summary`) to display `price (available · listed)` (prioritizing missing cards and deduplicating shared cards).
+- **Estimated Missing & Full Set Totals**: Aggregates the lowest sell prices of missing cards and the full set into a summary bar above the card grid with session caching (`10m` TTL for complete results, `1m` TTL for partial results missing listing counts) and a manual refresh button.
 
 ### 3. Steam Inventory Mass Seller (`steamcommunity.com/id/*/inventory*`, `steamcommunity.com/profiles/*/inventory*`)
 Adds a toolbar and a mass-listing workflow to your Steam Inventory:
@@ -36,14 +36,22 @@ Adds a toolbar and a mass-listing workflow to your Steam Inventory:
   - Displays total gross/net profit and sells selected items sequentially via `/market/sellitem/` (`1.35s` delay) with live progress, mobile confirmation notices, and cancellation support.
 
 ### 4. Steam Store App Pages (`store.steampowered.com/app/*`)
-Injects a compact 3-column bar above the purchase area (`#game_area_purchase`):
+Injects a single-row bar above the purchase area (`#game_area_purchase`) with 7 blocks (`.ods` Library | Cards & Booster | Best/Low | Fanatical | Bundles | Main (HLTB) | OpenCritic):
 1. **`.ods` Game Library Checker**:
-   - Checks whether you already own the game across multiple platforms by parsing an OpenDocument Spreadsheet (`.ods`) from a local file upload or a shared **Drive** link (Google Drive, Google Sheets exported as `.ods`, or OneDrive — auto-synced every 6 hours).
+   - Checks whether you already own the game across multiple platforms (shown as color-coded store tags: dark blue **Steam**, black **Epic**, violet **GOG**, green **Xbox**, etc.) by parsing an OpenDocument Spreadsheet (`.ods`) from a local file upload or a shared **Drive** link (Google Drive, Google Sheets exported as `.ods`, or OneDrive — auto-synced every 6 hours).
    - Normalizes titles, strips edition suffixes/diacritics, expands common acronyms (`GTA`, `COD`, `TESO`, `SWTOR`), and preserves numeric sequel distinctions.
 2. **Trading Cards & Booster Pack Market Info**:
-   - Detects trading card support, fetches the total number of normal trading cards, and looks up the Booster Pack's highest buy order (with lowest sell fallback) via Steam's `/market/actions`, `/market/orderbook`, and `/market/priceoverview/` endpoints using your store region/currency, with a direct link to the Steam Market listing.
-3. **Fanatical Price Checker**:
-   - Queries IsThereAnyDeal's Augmented Steam API (`api.augmentedsteam.com/prices/v2`, Fanatical shop ID `6`) with CheapShark + Frankfurter USD→EUR fallback to display current price, original price, discount percentage, historical low/voucher tooltip, and a quick link to Fanatical.
+   - Detects trading card support, fetches the total number of normal trading cards, and looks up the Booster Pack's highest buy order plus buy order count at that price (with lowest sell fallback) via Steam's `/market/actions`, `/market/orderbook`, and `/market/priceoverview/` endpoints using your store region/currency, with a direct link to the Steam Market listing.
+3. **ITAD Best Current Price & Historical Low**:
+   - Queries `api.augmentedsteam.com/prices/v2` across all authorized stores to show `Best:` (clickable best current price with `Best Price Now`, shop, discount, and voucher tooltip) and `Low:` (global historical low linked to ITAD price history with `Low Price Ever`, shop, discount, and date tooltip).
+4. **Fanatical Price Checker**:
+   - Displays the `FANATICAL` tag with any active discount percentage right beside it and the clickable Fanatical price (plus original price when on sale and historical low/voucher tooltip) underneath, using CheapShark + Frankfurter USD→EUR as fallback.
+5. **ITAD Bundles**:
+   - Shows whether the game is currently in an active bundle (`Active` / `Active (N)`), how many times it has been bundled before (`N past`), or `None`, linking to the clean IsThereAnyDeal bundle/game info page with details in the tooltip.
+6. **HowLongToBeat Main Story Duration**:
+   - Queries `api.augmentedsteam.com/app/{appId}/v2` (cached `6h`) to show `⏱ Main` duration (falling back to `Extras`/`Comp.` if needed), with full Main Story/Main + Extras/Completionist tooltip and a link to HowLongToBeat.
+7. **OpenCritic Score**:
+   - Displays the tier-colored OpenCritic numeric score (with tier in the tooltip) from `api.augmentedsteam.com/app/{appId}/v2` and a direct link to OpenCritic.
 
 ## Installation (Firefox)
 
@@ -89,12 +97,12 @@ The native `.ods` parser in [`src/ods_parser.js`](src/ods_parser.js) reads `cont
 │   └── icon128.png
 ├── src/
 │   ├── asf_stm.js            # ASF IPC config modal & STM bot card finder UI
-│   ├── background.js         # Background service (Fanatical, Drive/ODS, market orderbook, ASF IPC, cache)
+│   ├── background.js         # Background service (Fanatical, ITAD best/low/bundles, HLTB/OpenCritic, Drive/ODS, market orderbook, ASF IPC, cache)
 │   ├── booster.js            # Booster pack drop rate bonus helpers
 │   ├── calculator.js         # Steam XP & level bracket math
 │   ├── content.js            # Badges page entry point
 │   ├── crafter.js            # Sequential badge crafting controller
-│   ├── gamecards_content.js  # Missing trading card lowest sell price overlay on /gamecards/
+│   ├── gamecards_content.js  # Trading card lowest sell price overlay (all cards) on /gamecards/
 │   ├── inventory_bridge.js   # MAIN-world bridge for g_ActiveInventory / g_rgWalletInfo / g_sessionID
 │   ├── inventory_content.js  # Inventory selection & mass sell orchestration
 │   ├── inventory_fees.js     # Steam Community Market fee & currency math
@@ -103,7 +111,7 @@ The native `.ods` parser in [`src/ods_parser.js`](src/ods_parser.js) reads `cont
 │   ├── ods_parser.js         # Zero-dependency ZIP/content.xml .ods parser & title normalizer
 │   ├── parser.js             # Steam badge pages & booster eligibility DOM/HTML parser
 │   ├── shared_utils.js       # Shared DOM, delay, currency, and Steam Market lookup helpers
-│   ├── store_content.js      # Steam Store 3-column info panel
+│   ├── store_content.js      # Steam Store single-row 7-block info panel
 │   ├── styles.css            # Unified Steam-themed UI styles (sbt- prefix)
 │   └── ui.js                 # Badges page panel UI & modals
 ├── LICENSE                   # MIT License
@@ -117,7 +125,7 @@ This extension collects **zero telemetry or personal analytics** (`data_collecti
 ### Permissions & External Endpoints
 - `storage`: Stores local configuration, parsed `.ods` game map, STM bot cache, and temporary session price caches.
 - `*://steamcommunity.com/*` & `*://store.steampowered.com/app/*`: Reads badge/inventory/store DOM data and interacts with Steam endpoints using your existing browser session.
-- `https://api.augmentedsteam.com/*`, `https://www.cheapshark.com/*`, `https://api.frankfurter.app/*`: Fetches Fanatical deal prices and USD→EUR exchange rates.
+- `https://api.augmentedsteam.com/*`, `https://www.cheapshark.com/*`, `https://api.frankfurter.app/*`: Fetches Fanatical deals, ITAD best/lowest prices and bundles, HowLongToBeat durations, OpenCritic scores, and USD→EUR exchange rates.
 - `https://drive.google.com/*`, `https://drive.usercontent.google.com/*`, `https://docs.google.com/*`, `https://*.googleusercontent.com/*`: Downloads your user-provided `.ods` file or exports a shared Google Sheet as `.ods` when configured.
 - `https://*.onedrive.live.com/*`, `https://onedrive.live.com/*`, `https://*.1drv.com/*`, `https://*.1drv.ms/*`, `https://1drv.ms/*`, `https://*.sharepoint.com/*`, `https://api.onedrive.com/*`: Downloads your user-provided `.ods` file from OneDrive when configured.
 - `https://asf.justarchi.net/*`: Retrieves the public ASF STM trading bot directory.
